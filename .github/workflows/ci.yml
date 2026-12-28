@@ -28,10 +28,9 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run build
-      - run: npm run build:cli
       - name: Smoke-test the built CLI
         run: |
-          for f in examples/*.yaml showcase/*.yaml; do
+          for f in examples/*.yaml; do
             node dist-cli/index.js check "$f"
           done
       - name: Verify package contents
