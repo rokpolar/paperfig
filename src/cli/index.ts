@@ -1,0 +1,294 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { version } from '../../package.json';
+import { parseDiagramYaml } from '../core/parser';
+import { auditLayoutCollisions, layoutDiagram } from '../core/layout';
+import { CardStyle, CardStyleSchema, ThemeId, ThemeIdSchema } from '../core/schema';
+import { THEME_LIST } from '../core/themes';
+import {
+  exportGithubReadmeBundle,
+  exportStandaloneSvg,
+  generateLatexFigureSnippet,
+  slugifyFilename,
+} from '../export/svg';
+import { scoreDiagramYaml } from '../core/scorer';
+
+function printHelp() {
+  console.log(`PaperFig CLI v${version} — Declarative Paper & README Architecture Diagrams
+
+Usage:
+  paperfig build <input.yaml> [options]
+  paperfig check <input.yaml> [--json]
+  paperfig themes
+
+Build Options:
+  --out, -o <path>       Output file (.svg) or directory (for --readme-dual)
+  --theme, -t <id>       Override theme (12 themes — run "paperfig themes" to list)
+  --style, -s <style>    Override card chrome (soft-tint | header-band | left-accent | editorial | sketch | glass)
+  --readme-dual          Export both light & dark GitHub README SVGs and print <picture> Markdown
+  --transparent          Omit solid background rect in exported SVG
+  --latex                Print a copy-ready LaTeX \\begin{figure} snippet
+
+Check Options (Agent Self-Verification):
+  --json                 Emit machine-readable JSON validation & collision report
+
+General:
+  --help, -h             Show this help message
+  --version, -v          Print the version
+`);
+}
+
+const BOOLEAN_FLAGS: Record<string, string> = {
+  '--help': 'help',
+  '-h': 'help',
+  '--version': 'version',
+  '-v': 'version',
+  '--readme-dual': 'readmeDual',
+  '--transparent': 'transparent',
+  '--latex': 'latex',
+  '--json': 'json',
+};
+const VALUE_FLAGS: Record<string, string> = {
+  '--out': 'out',
+  '-o': 'out',
+  '--theme': 'theme',
+  '-t': 'theme',
+  '--style': 'style',
+  '-s': 'style',
+};
+
+function parseArgs(argv: string[]) {
+  const positional: string[] = [];
+  const flags: Record<string, string | boolean> = {};
+
+  for (let i = 0; i < argv.length; i++) {
+    const [arg, inlineValue] = argv[i].startsWith('--') ? splitOnce(argv[i], '=') : [argv[i]];
+    if (Object.hasOwn(BOOLEAN_FLAGS, arg) && inlineValue === undefined) {
+      flags[BOOLEAN_FLAGS[arg]] = true;
+    } else if (Object.hasOwn(VALUE_FLAGS, arg)) {
+      const value = inlineValue ?? argv[++i];
+      if (!value || (inlineValue === undefined && value.startsWith('-'))) {
+        throw new Error(`Error: Option "${arg}" needs a value.`);
+      }
+      flags[VALUE_FLAGS[arg]] = value;
+    } else if (argv[i].startsWith('-')) {
+      throw new Error(`Error: Unknown option "${argv[i]}". Run "paperfig --help" for usage.`);
+    } else {
+      positional.push(argv[i]);
+    }
+  }
+
+  return { positional, flags };
+}
+
+function splitOnce(text: string, sep: string): [string, string?] {
+  const idx = text.indexOf(sep);
+  return idx < 0 ? [text] : [text.slice(0, idx), text.slice(idx + 1)];
+}
+
+async function handleCheck(inputPath: string, asJson: boolean) {
+  const absInput = path.resolve(process.cwd(), inputPath);
+  if (!fs.existsSync(absInput)) {
+    const msg = `File not found: ${absInput}`;
+    if (asJson) console.log(JSON.stringify({ ok: false, error: msg }, null, 2));
+    else console.error(`Error: ${msg}`);
+    process.exit(1);
+  }
+
+  const yamlText = fs.readFileSync(absInput, 'utf-8');
+  const parsed = parseDiagramYaml(yamlText);
+  if (!parsed.ok) {
+    const payload = { ok: false, error: parsed.error, line: parsed.line };
+    if (asJson) console.log(JSON.stringify(payload, null, 2));
+    else console.error(`YAML Error${parsed.line ? ` (line ${parsed.line})` : ''}: ${parsed.error}`);
+    process.exit(1);
+  }
+
+  const [layout, score] = await Promise.all([
+    layoutDiagram(parsed.spec),
+    scoreDiagramYaml(yamlText),
+  ]);
+  const collisions = auditLayoutCollisions(layout);
+  const ok = parsed.warnings.length === 0 && collisions.totalIssues === 0;
+
+  const report = {
+    ok,
+    score: score.total,
+    dimensions: {
+      width: layout.width,
+      height: layout.height,
+      aspectRatio: score.aspectRatio,
+    },
+    counts: {
+      nodes: layout.nodes.length,
+      groups: layout.groups.length,
+      edges: layout.edges.length,
+    },
+    warnings: parsed.warnings,
+    collisions,
+  };
+
+  if (asJson) {
+    console.log(JSON.stringify(report, null, 2));
+  } else {
+    console.log(
+      `${ok ? '✓ PASS' : '✗ FAIL'}  ${path.basename(absInput)}  (Score: ${score.total}/100 · ${
+        layout.width
+      }×${layout.height}px · ${layout.nodes.length}N/${layout.groups.length}G/${
+        layout.edges.length
+      }E)`
+    );
+    for (const w of parsed.warnings) console.log(`  [warn] ${w}`);
+    for (const x of collisions.groupOverlaps) console.log(`  [group-overlap] ${x}`);
+    for (const x of collisions.nodeOverlaps) console.log(`  [node-overlap] ${x}`);
+    for (const x of collisions.edgeNodeIntersections) console.log(`  [edge-hits-node] ${x}`);
+    for (const x of collisions.detachedEdges) console.log(`  [detached-edge] ${x}`);
+    for (const x of collisions.labelNodeOverlaps) console.log(`  [label-hits-node] ${x}`);
+    for (const x of collisions.labelLabelOverlaps) console.log(`  [label-hits-label] ${x}`);
+    for (const x of collisions.clippedLabels) console.log(`  [label-clipped] ${x}`);
+  }
+
+  process.exitCode = ok ? 0 : 1; // not exit(): large JSON may still be flushing to a pipe
+}
+
+async function main() {
+  const { positional, flags } = parseArgs(process.argv.slice(2));
+  const cmd = positional[0];
+
+  if (flags.version) {
+    console.log(version);
+    return;
+  }
+
+  if (!cmd || flags.help) {
+    printHelp();
+    process.exit(0);
+  }
+
+  if (cmd === 'themes') {
+    console.log('Available PaperFig themes:\n');
+    for (const t of THEME_LIST) {
+      console.log(`  ${t.id.padEnd(14)} [${t.category.padEnd(6)}]  ${t.description}`);
+    }
+    process.exit(0);
+  }
+
+  if (cmd === 'check') {
+    const inputPath = positional[1];
+    if (!inputPath) {
+      console.error('Error: Missing input YAML path. Example: paperfig check diagram.yaml --json');
+      process.exit(1);
+    }
+    await handleCheck(inputPath, Boolean(flags.json));
+    return;
+  }
+
+  if (cmd !== 'build') {
+    console.error(`Unknown command: "${cmd}". Run "paperfig --help" for usage.`);
+    process.exit(1);
+  }
+
+  const inputPath = positional[1];
+  if (!inputPath) {
+    console.error('Error: Missing input YAML file path. Example: paperfig build diagram.yaml');
+    process.exit(1);
+  }
+
+  const absInput = path.resolve(process.cwd(), inputPath);
+  if (!fs.existsSync(absInput)) {
+    console.error(`Error: File not found: ${absInput}`);
+    process.exit(1);
+  }
+
+  let themeOverride: ThemeId | undefined;
+  if (typeof flags.theme === 'string') {
+    const parsedTheme = ThemeIdSchema.safeParse(flags.theme);
+    if (!parsedTheme.success) {
+      console.error(
+        `Error: Invalid theme "${flags.theme}". Valid themes: ${THEME_LIST.map((t) => t.id).join(', ')}`
+      );
+      process.exit(1);
+    }
+    themeOverride = parsedTheme.data;
+  }
+
+  let cardStyleOverride: CardStyle | undefined;
+  if (typeof flags.style === 'string') {
+    const parsedStyle = CardStyleSchema.safeParse(flags.style);
+    if (!parsedStyle.success) {
+      console.error(
+        `Error: Invalid style "${flags.style}". Valid styles: soft-tint, header-band, left-accent, editorial, sketch, glass`
+      );
+      process.exit(1);
+    }
+    cardStyleOverride = parsedStyle.data;
+  }
+
+  const yamlText = fs.readFileSync(absInput, 'utf-8');
+  const parsed = parseDiagramYaml(yamlText);
+  if (!parsed.ok) {
+    console.error(
+      `YAML Error${parsed.line ? ` (line ${parsed.line})` : ''}: ${parsed.error}`
+    );
+    process.exit(1);
+  }
+
+  for (const w of parsed.warnings) {
+    console.warn(`Warning: ${w}`);
+  }
+
+  const layout = await layoutDiagram(parsed.spec);
+  const inputStem = path.basename(absInput, path.extname(absInput));
+  const baseName = slugifyFilename(inputStem);
+  const transparent = Boolean(flags.transparent);
+
+  if (flags.readmeDual) {
+    if (themeOverride) {
+      console.warn('Warning: --theme is ignored with --readme-dual (uses github-light + github-dark).');
+    }
+    const outDir = path.resolve(
+      process.cwd(),
+      typeof flags.out === 'string' ? flags.out : path.dirname(absInput)
+    );
+    fs.mkdirSync(outDir, { recursive: true });
+    const relBasePath = path.relative(process.cwd(), outDir).replace(/\\/g, '/') || '.';
+
+    const bundle = exportGithubReadmeBundle(layout, {
+      name: baseName,
+      basePath: relBasePath,
+      cardStyleOverride,
+      transparent,
+    });
+
+    const lightOut = path.join(outDir, bundle.lightFilename);
+    const darkOut = path.join(outDir, bundle.darkFilename);
+    fs.writeFileSync(lightOut, bundle.lightSvg, 'utf-8');
+    fs.writeFileSync(darkOut, bundle.darkSvg, 'utf-8');
+
+    console.log(`✓ Wrote ${lightOut}`);
+    console.log(`✓ Wrote ${darkOut}\n`);
+    console.log('GitHub README Markdown:\n');
+    console.log(bundle.markdownSnippet);
+    return;
+  }
+
+  const outFile =
+    typeof flags.out === 'string'
+      ? path.resolve(process.cwd(), flags.out)
+      : path.join(path.dirname(absInput), `${baseName}.svg`);
+
+  fs.mkdirSync(path.dirname(outFile), { recursive: true });
+  const svg = exportStandaloneSvg(layout, { themeOverride, cardStyleOverride, transparent });
+  fs.writeFileSync(outFile, svg, 'utf-8');
+  console.log(`✓ Wrote ${outFile} (${layout.width}×${layout.height}px)`);
+
+  if (flags.latex) {
+    console.log('\nLaTeX Snippet:\n');
+    console.log(generateLatexFigureSnippet(layout, `figures/${baseName}.pdf`));
+  }
+}
+
+main().catch((err) => {
+  console.error(err instanceof Error ? err.message : String(err));
+  process.exit(1);
+});

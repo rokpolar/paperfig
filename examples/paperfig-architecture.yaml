@@ -1,0 +1,75 @@
+title: PaperFig Architecture
+subtitle: Bidirectional YAML DSL → Deterministic Layout → Pure Native SVG & Vector PDF
+theme: github-dark
+direction: LR
+spacing:
+  node: 24
+  layer: 56
+  group: 18
+
+groups:
+  - id: g_engine
+    label: Deterministic Core Engine
+    badge: Pure TS
+    role: encoder
+    style: dashed
+  - id: g_export
+    label: Export Targets
+    role: output
+    style: solid
+
+nodes:
+  - id: ai
+    label: Optional AI
+    sublabel: BYOK / Prompt
+    shape: pill
+    role: memory
+  - id: yaml
+    label: YAML DSL
+    sublabel: Git-diffable AST
+    shape: rounded
+    role: input
+  - id: canvas
+    label: Interactive Canvas
+    sublabel: Drag → pos:[x, y]
+    shape: rounded
+    role: accent
+  - id: elk
+    label: ELK Layout
+    sublabel: Groups + Pins
+    shape: stack
+    role: encoder
+    group: g_engine
+  - id: math
+    label: LaTeX → Paths
+    sublabel: '$\mathcal{L}_{\text{CE}}$ · No foreignObject'
+    shape: rounded
+    role: attention
+    group: g_engine
+  - id: svg
+    label: Pure SVG Engine
+    sublabel: Semantic Themes
+    shape: rounded
+    role: decoder
+    group: g_engine
+  - id: pdf
+    label: Paper PDF / SVG
+    sublabel: NeurIPS · IEEE · Nature
+    shape: pill
+    role: output
+    group: g_export
+  - id: gh
+    label: GitHub README
+    sublabel: Light + Dark SVG
+    shape: pill
+    role: output
+    group: g_export
+
+edges:
+  - { from: ai, to: yaml, label: Draft, style: dashed }
+  - { from: canvas, to: yaml, arrow: both, style: dashed, label: Sync }
+  - { from: yaml, to: elk }
+  - { from: elk, to: math }
+  - { from: math, to: svg }
+  - { from: svg, to: pdf, label: Vector }
+  - { from: svg, to: gh, label: Dual }

@@ -1,0 +1,67 @@
+{
+  "name": "paperfig",
+  "version": "0.1.0",
+  "description": "Agent skill & CLI for publication-grade academic paper figures and GitHub README architecture diagrams (Pure Native SVG + LaTeX).",
+  "keywords": [
+    "agent-skill",
+    "diagram",
+    "architecture-diagram",
+    "diagram-as-code",
+    "svg",
+    "latex",
+    "mathjax",
+    "academic",
+    "paper-figures",
+    "neurips",
+    "readme",
+    "github",
+    "yaml",
+    "cli",
+    "elk"
+  ],
+  "homepage": "https://github.com/rokpolar/paperfig#readme",
+  "bugs": {
+    "url": "https://github.com/rokpolar/paperfig/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/rokpolar/paperfig.git"
+  },
+  "license": "MIT",
+  "author": "PaperFig Contributors",
+  "type": "module",
+  "bin": {
+    "paperfig": "dist-cli/index.js"
+  },
+  "files": [
+    "dist-cli",
+    "docs/dsl-reference.md",
+    "examples",
+    "skills"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "tsc --noEmit && npm run build:cli",
+    "build:cli": "esbuild src/cli/index.ts --bundle --platform=node --format=esm --packages=external --outfile=dist-cli/index.js --banner:js=\"#!/usr/bin/env node\"",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "cli": "tsx src/cli/index.ts",
+    "assets": "tsx scripts/build-assets.ts",
+    "prepack": "npm run build:cli"
+  },
+  "dependencies": {
+    "elkjs": "^0.9.3",
+    "mathjax-full": "^3.2.2",
+    "yaml": "^2.7.0",
+    "zod": "^3.24.1"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "esbuild": "^0.24.2",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.2",
+    "vitest": "^2.1.8"
+  }
+}

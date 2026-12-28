@@ -1,0 +1,91 @@
+title: Multimodal Cross-Attention Architecture
+subtitle: Frozen vision backbone with lightweight cross-modal fusion & dual objective
+caption: "Overview of our cross-modal fusion architecture. Visual tokens from a frozen ViT encoder attend to query tokens via $N$ stacked fusion layers."
+theme: neurips
+direction: LR
+widthMode: double-col
+spacing:
+  node: 28
+  layer: 54
+  group: 22
+
+groups:
+  - id: g_enc
+    label: Modality Encoders
+    role: input
+    style: subtle
+  - id: g_fusion
+    label: Cross-Modal Fusion Block
+    badge: ×N
+    role: attention
+    style: dashed
+
+nodes:
+  - id: img
+    label: Image $I$
+    sublabel: "[B, 3, 224, 224]"
+    shape: pill
+    role: input
+  - id: txt
+    label: Text Prompt $T$
+    sublabel: "[B, L]"
+    shape: pill
+    role: input
+  - id: vit
+    label: ViT Encoder
+    sublabel: "[B, 256, D]"
+    shape: stack
+    role: freeze
+    badge: Frozen
+    group: g_enc
+  - id: tok
+    label: Text Embedding
+    sublabel: '$E_t \in \mathbb{R}^{L \times D}$'
+    shape: rounded
+    role: encoder
+    group: g_enc
+  - id: xattn
+    label: Cross-Attention
+    sublabel: '$\mathrm{Softmax}(QK^\top / \sqrt{d_k})V$'
+    shape: rounded
+    role: attention
+    group: g_fusion
+  - id: add1
+    label: '$+$'
+    shape: circle
+    role: neutral
+    group: g_fusion
+  - id: ffn
+    label: Feed-Forward MLP
+    sublabel: "GELU · d_ff = 4D"
+    shape: stack
+    role: decoder
+    group: g_fusion
+  - id: head
+    label: Prediction Head
+    sublabel: 'Logits $\hat{y}$'
+    shape: rounded
+    role: output
+  - id: loss
+    label: 'Loss $\mathcal{L}$'
+    sublabel: '$\mathcal{L}_{\text{CE}} + \lambda \mathcal{L}_{\text{align}}$'
+    shape: note
+    role: loss
+
+edges:
+  - { from: img, to: vit }
+  - { from: txt, to: tok }
+  - { from: vit, to: xattn, label: '$K, V$' }
+  - { from: tok, to: xattn, label: '$Q$' }
+  - { from: xattn, to: add1 }
+  - from: tok
+    to: add1
+    label: Residual
+    style: dashed
+    curve: curved
+    fromSide: bottom
+    toSide: bottom
+    arc: 52
+  - { from: add1, to: ffn }
+  - { from: ffn, to: head, label: "[B, L, D]" }
+  - { from: head, to: loss, style: dashed, role: loss, label: '$\nabla_\theta$' }
