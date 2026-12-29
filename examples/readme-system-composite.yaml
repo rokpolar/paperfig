@@ -1,0 +1,124 @@
+title: Distributed Speculative Serving Engine
+subtitle: Dual-mode GitHub README overview pairing 2D runtime architecture with P99 latency scaling
+theme: github-dark
+cardStyle: left-accent
+padding: 26
+
+panelLayout:
+  columns: 2
+  gap: 20
+  labelStyle: lower-paren
+  frame: subtle
+  alignHeights: true
+
+panels:
+  - id: runtime
+    title: Request Pipeline & KV Cache Plane
+    direction: LR
+    padding: 16
+    spacing:
+      node: 22
+      layer: 44
+      group: 18
+    groups:
+      - id: g_ingress
+        label: Edge Ingress
+        role: input
+        style: subtle
+        direction: TB
+      - id: g_engine
+        label: Speculative Core
+        badge: GPU
+        role: encoder
+        style: dashed
+        direction: TB
+      - id: g_store
+        label: Memory Plane
+        role: memory
+        style: subtle
+        direction: TB
+    nodes:
+      - id: gw
+        label: API Gateway
+        icon: globe
+        details:
+          - Streaming SSE & gRPC
+          - Per-tenant rate limits
+        tags: [TLS, HTTP/2]
+        role: input
+        group: g_ingress
+      - id: sched
+        label: Continuous Batcher
+        icon: layers
+        details:
+          - Prefix-aware priority queue
+          - Chunked prefill scheduler
+        tags: [PagedKV]
+        role: input
+        group: g_ingress
+      - id: draft
+        label: Draft Model (1B)
+        icon: spark
+        details:
+          - Generates 5 speculative tokens
+          - Int4 TensorRT kernel
+        tags: [FP8, 1.2ms]
+        role: attention
+        group: g_engine
+      - id: verify
+        label: Target Verifier (70B)
+        icon: brain
+        details:
+          - Single parallel tree-verify pass
+          - Exact lossless rejection sampling
+        tags: [TP=8, Flash3]
+        role: encoder
+        group: g_engine
+      - id: kv
+        label: Distributed KV Pool
+        icon: database
+        details:
+          - Radix prefix reuse across nodes
+          - Async NVMe cold spill
+        tags: [RDMA, ZeroCopy]
+        role: memory
+        group: g_store
+    edges:
+      - { from: gw, to: sched }
+      - { from: sched, to: draft, label: prompt }
+      - { from: draft, to: verify, label: 5 tokens }
+      - { from: verify, to: kv, style: dashed, arrow: both, label: pages }
+
+  - id: scaling
+    title: P99 Token Latency vs. Concurrency
+    padding: 14
+    plot:
+      kind: line
+      width: 480
+      height: 360
+      xLabel: Concurrent requests
+      yLabel: P99 latency (ms / tok)
+      yDomain: [0, 85]
+      legend: top
+      baseline: { value: 40, label: 'SLA 40ms' }
+      series:
+        - name: Standard Decode
+          role: loss
+          style: dashed
+          marker: square
+          points:
+            - { x: 8, y: 18, band: [15, 21] }
+            - { x: 16, y: 27, band: [23, 31] }
+            - { x: 32, y: 44, band: [39, 49] }
+            - { x: 64, y: 69, band: [62, 76] }
+            - { x: 96, y: 81, band: [74, 84] }
+        - name: Speculative (Ours)
+          role: decoder
+          style: solid
+          marker: circle
+          points:
+            - { x: 8, y: 9, band: [7.5, 10.5] }
+            - { x: 16, y: 13, band: [11, 15] }
+            - { x: 32, y: 21, band: [18, 24] }
+            - { x: 64, y: 33, band: [29, 37] }
+            - { x: 96, y: 39, band: [35, 43], highlight: true }

@@ -1,7 +1,7 @@
 {
   "name": "paperfig",
-  "version": "0.1.0",
-  "description": "Agent skill & CLI for publication-grade academic paper figures and GitHub README architecture diagrams (Pure Native SVG + LaTeX).",
+  "version": "0.2.0",
+  "description": "Agent skill & CLI for publication-grade academic paper figures, scientific plots, multi-panel composites, and GitHub README diagrams (Pure Native SVG + Vector PDF + LaTeX).",
   "keywords": [
     "agent-skill",
     "diagram",
@@ -16,6 +16,9 @@
     "readme",
     "github",
     "yaml",
+    "pdf",
+    "plots",
+    "multi-panel",
     "cli",
     "elk"
   ],

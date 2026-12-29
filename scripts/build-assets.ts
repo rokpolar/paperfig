@@ -16,7 +16,10 @@ const lightDark = (base: string): Output[] => [
 
 const ASSETS: Record<string, Output[]> = {
   'examples/multimodal-paper.yaml': [['docs/assets/multimodal-paper.svg']],
+  'examples/ablation-plot.yaml': [['docs/assets/ablation-plot.svg']],
+  'examples/neurips-composite.yaml': [['docs/assets/neurips-composite.svg']],
   'examples/paperfig-architecture.yaml': lightDark('docs/assets/paperfig-architecture'),
+  'examples/readme-system-composite.yaml': lightDark('docs/assets/readme-system-composite'),
 };
 
 for (const [source, outputs] of Object.entries(ASSETS)) {
