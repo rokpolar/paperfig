@@ -12,9 +12,10 @@ export interface GithubReadmeExport {
 
 export function exportStandaloneSvg(
   layout: DiagramLayout,
-  opts: { themeOverride?: ThemeId; cardStyleOverride?: CardStyle; transparent?: boolean } = {}
+  opts: { idPrefix?: string; themeOverride?: ThemeId; cardStyleOverride?: CardStyle; transparent?: boolean } = {}
 ): string {
   const svg = renderDiagramToSvg(layout, {
+    idPrefix: opts.idPrefix,
     themeOverride: opts.themeOverride,
     cardStyleOverride: opts.cardStyleOverride,
     transparent: opts.transparent ?? false,

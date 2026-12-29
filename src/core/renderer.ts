@@ -1,3 +1,5 @@
+import { renderPlotBodySvg, renderPlotFrameTextSvg, svgIdPrefix } from './plot';
+export { renderPlotBodySvg } from './plot';
 import {
   CardStyle,
   DiagramLayout,
@@ -21,6 +23,7 @@ import { baselineFor, escapeXml, fmt, fontKindOf, measureRichLine, parseRichSegm
 import { renderIconSvg } from './icons';
 
 export interface RenderOptions {
+  idPrefix?: string;
   themeOverride?: ThemeId;
   cardStyleOverride?: CardStyle;
   transparent?: boolean;
@@ -39,8 +42,8 @@ function paintAttr(attr: 'fill' | 'stroke', color: string): string {
 }
 
 /** Ids are scoped by theme so light and dark SVGs can be inlined on the same page. */
-function markerId(theme: ThemeDefinition, key: string, end: 'start' | 'end'): string {
-  return `pf-${theme.id}-arrow-${key}${end === 'start' ? '-start' : ''}`;
+function markerId(theme: ThemeDefinition, key: string, end: 'start' | 'end', prefix = ''): string {
+  return `${svgIdPrefix(prefix)}pf-${theme.id}-arrow-${key}${end === 'start' ? '-start' : ''}`;
 }
 
 function getRolePalette(theme: ThemeDefinition, role: SemanticRole): RolePalette {
@@ -132,7 +135,7 @@ function leftAccentBarPath(x: number, y: number, barW: number, h: number, r: num
   );
 }
 
-function buildMarkerDefs(theme: ThemeDefinition, edges: PositionedEdge[]): string {
+function buildMarkerDefs(theme: ThemeDefinition, edges: PositionedEdge[], prefix = ''): string {
   const markers = new Map<string, string>();
   for (const { spec } of edges) {
     if (spec.arrow === 'none') continue;
@@ -140,7 +143,7 @@ function buildMarkerDefs(theme: ThemeDefinition, edges: PositionedEdge[]): strin
     const color = spec.role ? getRolePalette(theme, spec.role).stroke : theme.edgeColor;
     // Two explicit markers instead of SVG2-only orient="auto-start-reverse"
     for (const end of spec.arrow === 'both' ? (['end', 'start'] as const) : (['end'] as const)) {
-      const id = markerId(theme, key, end);
+      const id = markerId(theme, key, end, prefix);
       const [refX, d] =
         end === 'end'
           ? ['8.5', 'M 1 1.5 L 8.8 5 L 1 8.5 z']
@@ -158,12 +161,12 @@ function buildMarkerDefs(theme: ThemeDefinition, edges: PositionedEdge[]): strin
   const patColor = theme.patternColor ?? theme.gridColor;
   if (theme.canvasPattern === 'grid' && patColor) {
     bgPattern =
-      `<pattern id="pf-${theme.id}-bg-pattern" width="24" height="24" patternUnits="userSpaceOnUse">` +
+      `<pattern id="${svgIdPrefix(prefix)}pf-${theme.id}-bg-pattern" width="24" height="24" patternUnits="userSpaceOnUse">` +
       `<path d="M 24 0 L 0 0 0 24" fill="none" ${paintAttr('stroke', patColor)} stroke-width="1"/>` +
       `</pattern>`;
   } else if (theme.canvasPattern === 'dots' && patColor) {
     bgPattern =
-      `<pattern id="pf-${theme.id}-bg-pattern" width="20" height="20" patternUnits="userSpaceOnUse">` +
+      `<pattern id="${svgIdPrefix(prefix)}pf-${theme.id}-bg-pattern" width="20" height="20" patternUnits="userSpaceOnUse">` +
       `<circle cx="2" cy="2" r="1.15" ${paintAttr('fill', patColor)}/>` +
       `</pattern>`;
   }
@@ -938,9 +941,9 @@ function renderEdge(
   }
 
   const markerEnd =
-    spec.arrow === 'end' || spec.arrow === 'both' ? ` marker-end="url(#${markerId(theme, markerKey, 'end')})"` : '';
+    spec.arrow === 'end' || spec.arrow === 'both' ? ` marker-end="url(#${markerId(theme, markerKey, 'end', opts.idPrefix)})"` : '';
   const markerStart =
-    spec.arrow === 'both' ? ` marker-start="url(#${markerId(theme, markerKey, 'start')})"` : '';
+    spec.arrow === 'both' ? ` marker-start="url(#${markerId(theme, markerKey, 'start', opts.idPrefix)})"` : '';
 
   const parts: string[] = [];
   const dataAttrs = opts.cleanForExport
@@ -1070,10 +1073,11 @@ export function renderDiagramToSvg(layout: DiagramLayout, opts: RenderOptions = 
   const bgRect = opts.transparent
     ? ''
     : `<rect x="0" y="0" width="${width}" height="${height}" fill="${theme.background}"/>` +
-      (hasPattern ? `<rect x="0" y="0" width="${width}" height="${height}" fill="url(#pf-${theme.id}-bg-pattern)"/>` : '');
+      (hasPattern ? `<rect x="0" y="0" width="${width}" height="${height}" fill="url(#${svgIdPrefix(opts.idPrefix)}pf-${theme.id}-bg-pattern)"/>` : '');
 
-  const defs = buildMarkerDefs(theme, layout.edges);
-  const header = renderHeader(layout, theme);
+  const defs = buildMarkerDefs(theme, layout.edges, opts.idPrefix);
+  const header = layout.plot ? renderPlotFrameTextSvg(layout.plot, theme) : renderHeader(layout, theme);
+  const plot = layout.plot ? renderPlotBodySvg(layout.plot, theme, opts.idPrefix) : '';
   const groups = layout.groups.map((g) => renderGroup(g, theme, cardStyle, opts)).join('');
   const edges = layout.edges.map((e) => renderEdge(e, theme, cardStyle, opts)).join('');
   const groupHeaders = layout.groups
@@ -1091,6 +1095,7 @@ export function renderDiagramToSvg(layout: DiagramLayout, opts: RenderOptions = 
     defs +
     bgRect +
     header +
+    plot +
     groups +
     edges +
     groupHeaders +

@@ -133,6 +133,113 @@ export const EdgeSpecSchema = z.object({
 });
 export type EdgeSpec = z.infer<typeof EdgeSpecSchema>;
 
+const finite = z.number().finite();
+const pair = z.tuple([finite, finite]);
+const coordinate = z.union([finite, z.string()]);
+const emphasis = {
+  role: SemanticRoleSchema.optional(),
+  highlight: z.boolean().optional(),
+};
+const plotOptions = {
+  width: finite.positive().optional(),
+  height: finite.positive().optional(),
+  orientation: z.enum(['vertical', 'horizontal']).default('vertical'),
+  xLabel: z.string().optional(),
+  yLabel: z.string().optional(),
+  xScale: z.enum(['linear', 'log']).default('linear'),
+  yScale: z.enum(['linear', 'log']).default('linear'),
+  xDomain: pair.optional(),
+  yDomain: pair.optional(),
+  xUnit: z.string().optional(),
+  yUnit: z.string().optional(),
+  yFormat: z.string().optional(),
+  grid: z.boolean().default(true),
+  showValues: z.boolean().optional(),
+  legend: z.enum(['top', 'right', 'inside-tr', 'inside-tl', 'inside-br', 'inside-bl', 'none']).optional(),
+  baseline: z.object({
+    value: finite, label: z.string().optional(),
+    axis: z.enum(['x', 'y']).default('y'),
+    style: z.enum(['dashed', 'dotted']).default('dashed'),
+  }).optional(),
+  annotations: z.array(z.object({
+    x: coordinate, y: finite, text: z.string(),
+    dx: finite.optional(), dy: finite.optional(), role: SemanticRoleSchema.optional(),
+  })).optional(),
+};
+
+const pointSeries = z.array(z.object({
+  name: z.string(),
+  role: SemanticRoleSchema.optional(),
+  style: EdgeStyleSchema.optional(),
+  marker: z.enum(['circle', 'square', 'triangle', 'diamond', 'none']).optional(),
+  connect: z.boolean().optional(),
+  points: z.array(z.object({
+    x: coordinate, y: finite, error: finite.nonnegative().optional(),
+    band: pair.optional(), label: z.string().optional(),
+    size: finite.positive().optional(), highlight: z.boolean().optional(),
+  })).nonempty(),
+})).nonempty();
+
+export const PlotSpecSchema = z.discriminatedUnion('kind', [
+  z.object({
+    ...plotOptions, kind: z.literal('bar'),
+    bars: z.array(z.object({
+      ...emphasis, label: z.string(), value: finite, error: finite.nonnegative().optional(),
+      valueLabel: z.string().optional(),
+    })).nonempty(),
+  }),
+  z.object({
+    ...plotOptions, kind: z.literal('grouped-bar'),
+    categories: z.array(z.string()).nonempty(),
+    series: z.array(z.object({
+      ...emphasis, name: z.string(), values: z.array(finite),
+      errors: z.array(finite.nonnegative()).optional(),
+    })).nonempty(),
+  }),
+  z.object({ ...plotOptions, kind: z.literal('line'), series: pointSeries }),
+  z.object({ ...plotOptions, kind: z.literal('scatter'), series: pointSeries }),
+]).superRefine((p, ctx) => {
+  const issue = (message: string) => ctx.addIssue({ code: 'custom', message });
+  function check(axis: 'x' | 'y', value: number | string) {
+    if (p[axis === 'x' ? 'xScale' : 'yScale'] === 'log' && (typeof value !== 'number' || value <= 0))
+      issue(`${axis} log scale requires positive numeric values and domain bounds`);
+  }
+  for (const axis of ['x', 'y'] as const) {
+    const domain = axis === 'x' ? p.xDomain : p.yDomain;
+    if (!domain) continue;
+    if (domain[0] >= domain[1]) issue(`${axis}Domain must be increasing`);
+    check(axis, domain[0]);
+  }
+  if (p.baseline) check(p.baseline.axis, p.baseline.value);
+  if (p.kind === 'bar') {
+    for (const bar of p.bars) check('y', bar.value - (bar.error ?? 0));
+  } else if (p.kind === 'grouped-bar') {
+    for (const s of p.series) {
+      if (s.values.length !== p.categories.length || (s.errors && s.errors.length !== p.categories.length))
+        issue('Series values and errors must match categories length');
+      s.values.forEach((v, i) => check('y', v - (s.errors?.[i] ?? 0)));
+    }
+  } else {
+    for (const s of p.series) for (const pt of s.points) {
+      check('x', pt.x);
+      check('y', pt.y - (pt.error ?? 0));
+      if (pt.band) {
+        check('y', pt.band[0]);
+        if (pt.band[0] > pt.band[1]) issue('Confidence band must be ordered low to high');
+      }
+    }
+  }
+  for (const a of p.annotations ?? []) {
+    check('x', a.x);
+    check('y', a.y);
+  }
+}).transform(p => ({
+  ...p,
+  showValues: p.showValues ?? (p.kind === 'bar'),
+  legend: p.legend ?? (p.kind !== 'bar' && p.series.length > 1 ? 'top' as const : 'none' as const),
+}));
+export type PlotSpec = z.infer<typeof PlotSpecSchema>;
+
 export const DiagramSpecSchema = z.object({
   title: z.string().optional(),
   subtitle: z.string().optional(),
@@ -150,8 +257,14 @@ export const DiagramSpecSchema = z.object({
     .optional(),
   widthMode: z.enum(['auto', 'single-col', 'double-col']).optional().default('auto'),
   groups: z.array(GroupSpecSchema).optional().default([]),
-  nodes: z.array(NodeSpecSchema).min(1, 'Diagram must contain at least one node'),
+  nodes: z.array(NodeSpecSchema).optional().default([]),
+  plot: PlotSpecSchema.optional(),
   edges: z.array(EdgeSpecSchema).optional().default([]),
+}).superRefine(({ nodes, plot }, ctx) => {
+  if (nodes.length && plot)
+    ctx.addIssue({ code: 'custom', message: 'Use either plot or nodes, not both at the root.' });
+  if (!nodes.length && !plot)
+    ctx.addIssue({ code: 'custom', message: 'Diagram must contain at least one node or a plot.' });
 });
 export type DiagramSpec = z.infer<typeof DiagramSpecSchema>;
 
@@ -184,6 +297,7 @@ export interface PositionedEdge {
 }
 
 export interface DiagramLayout {
+  plot?: import('./plot').ComputedPlotLayout;
   spec: DiagramSpec;
   width: number;
   height: number;

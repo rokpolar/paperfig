@@ -65,13 +65,13 @@ export async function scoreDiagramYaml(yamlText: string): Promise<DiagramQuality
   geometry -= collisions.clippedLabels.length * 4;
   if (aspectRatio > 4.5 || aspectRatio < 0.35) geometry -= 6;
   else if (aspectRatio > 3.8 || aspectRatio < 0.45) geometry -= 2;
-  if (spec.nodes.length < 3 || spec.nodes.length > 20) geometry -= 4;
+  if (!spec.plot && (spec.nodes.length < 3 || spec.nodes.length > 20)) geometry -= 4;
   geometry = Math.max(0, geometry);
 
   const distinctRoles = new Set(spec.nodes.map((n) => n.role)).size;
   const distinctShapes = new Set(spec.nodes.map((n) => n.shape)).size;
   const hasSublabels = spec.nodes.some((n) => Boolean(n.sublabel) || Boolean(n.details?.length));
-  const hasMath =
+  const hasMath = layout.plot ? layout.plot.labels.some(l => hasMathSyntax(l.text)) :
     spec.nodes.some((n) => hasMathSyntax(n.label) || hasMathSyntax(n.sublabel ?? '')) ||
     spec.edges.some((e) => hasMathSyntax(e.label ?? ''));
 
@@ -82,6 +82,13 @@ export async function scoreDiagramYaml(yamlText: string): Promise<DiagramQuality
   if (spec.groups.length >= 1) expressiveness += 4;
   if (hasSublabels) expressiveness += 3;
   if (spec.title) expressiveness += 3;
+  if (spec.plot && layout.plot) {
+    const p = spec.plot;
+    const uncertainty = layout.plot.errors || layout.plot.traces.some(t => t.bands.length);
+    expressiveness = (spec.title ? 3 : 0) + (p.xLabel ? 4 : 0) + (p.yLabel ? 4 : 0)
+      + (layout.plot.series.length > 1 ? 4 : 0) + (uncertainty ? 3 : 0)
+      + (p.legend !== 'none' ? 2 : 0) + (hasMath ? 2 : 0);
+  }
   expressiveness = Math.min(20, expressiveness);
 
   return {

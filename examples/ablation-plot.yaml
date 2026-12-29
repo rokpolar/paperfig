@@ -1,0 +1,28 @@
+title: Retrieval helps most with limited supervision
+subtitle: Validation accuracy by training set size · mean ± one standard deviation over five seeds
+caption: Illustrative ablation on a fixed validation split. The dashed line marks the fully supervised reference.
+theme: neurips
+plot:
+  kind: grouped-bar
+  width: 740
+  height: 460
+  xLabel: 'Labeled examples per class $n$'
+  yLabel: Validation accuracy
+  yDomain: [0, 100]
+  yUnit: '%'
+  categories: ['8', '16', '32', '64', '128']
+  baseline: { value: 88, label: 'Full data' }
+  series:
+    - name: Encoder only
+      role: input
+      values: [43, 55, 66, 73, 79]
+      errors: [3.4, 2.6, 2.1, 1.6, 1.4]
+    - name: 'Retrieval ($k=1$)'
+      role: attention
+      values: [54, 64, 72, 77, 81]
+      errors: [2.7, 2.2, 1.9, 1.5, 1.2]
+    - name: 'Retrieval ($k=8$)'
+      role: encoder
+      highlight: true
+      values: [63, 71, 78, 82, 85]
+      errors: [2.2, 1.9, 1.5, 1.2, 0.9]

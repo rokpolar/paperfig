@@ -1,3 +1,4 @@
+import { layoutPlot } from './plot';
 import ELK, { ElkNode, ElkExtendedEdge } from 'elkjs/lib/elk.bundled.js';
 import {
   DiagramLayout,
@@ -213,6 +214,7 @@ function findFeedbackEdgeIndices(spec: DiagramSpec): Set<number> {
 }
 
 export async function layoutDiagram(inputSpec: DiagramSpec): Promise<DiagramLayout> {
+  if (inputSpec.plot) return layoutPlot(inputSpec);
   const spec: DiagramSpec = { ...inputSpec, groups: breakGroupCycles(inputSpec.groups) };
   // Crisp, compact base spacing; ELK widens individual edges via elkEdge.labels without creating 180px voids
   const nodeSpacing = Math.max(spec.spacing?.node ?? 24, 20);
@@ -1708,6 +1710,16 @@ export function auditLayoutCollisions(layout: DiagramLayout): LayoutCollisionRep
       }
       labelRects.push({ label: edge.spec.label ?? edge.id, rect: lrect });
     }
+  }
+
+  for (const l of layout.plot?.labels ?? []) {
+    if (l.x < 0 || l.y < 0 || l.x + l.width > layout.width || l.y + l.height > layout.height)
+      clippedLabels.push(l.text);
+    if (l.kind !== 'value' && l.kind !== 'point' && l.kind !== 'annotation') continue;
+    for (const prev of labelRects) {
+      if (rectsOverlap(l, prev.rect)) labelLabelOverlaps.push(`${l.text}<>${prev.label}`);
+    }
+    labelRects.push({ label: l.text, rect: l });
   }
 
   const totalIssues =
