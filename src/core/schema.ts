@@ -240,32 +240,113 @@ export const PlotSpecSchema = z.discriminatedUnion('kind', [
 }));
 export type PlotSpec = z.infer<typeof PlotSpecSchema>;
 
-export const DiagramSpecSchema = z.object({
-  title: z.string().optional(),
-  subtitle: z.string().optional(),
-  caption: z.string().optional(),
-  theme: ThemeIdSchema.optional().default('neurips'),
-  cardStyle: CardStyleSchema.optional(),
-  direction: LayoutDirectionSchema.optional().default('LR'),
-  padding: z.number().min(8).max(120).optional().default(32),
-  spacing: z
-    .object({
-      node: z.number().min(10).max(200).optional(),
-      layer: z.number().min(16).max(260).optional(),
-      group: z.number().min(12).max(100).optional(),
-    })
-    .optional(),
-  widthMode: z.enum(['auto', 'single-col', 'double-col']).optional().default('auto'),
-  groups: z.array(GroupSpecSchema).optional().default([]),
-  nodes: z.array(NodeSpecSchema).optional().default([]),
-  plot: PlotSpecSchema.optional(),
-  edges: z.array(EdgeSpecSchema).optional().default([]),
-}).superRefine(({ nodes, plot }, ctx) => {
-  if (nodes.length && plot)
-    ctx.addIssue({ code: 'custom', message: 'Use either plot or nodes, not both at the root.' });
-  if (!nodes.length && !plot)
-    ctx.addIssue({ code: 'custom', message: 'Diagram must contain at least one node or a plot.' });
+export const WidthModeSchema = z.enum([
+  'auto',
+  'single-col',
+  'neurips-text',
+  'double-col',
+  'nature-single',
+  'nature-double',
+]);
+export type WidthMode = z.infer<typeof WidthModeSchema>;
+
+export const PanelLabelStyleSchema = z.enum([
+  'lower-paren',
+  'upper-paren',
+  'lower-bold',
+  'upper-bold',
+  'none',
+]);
+export type PanelLabelStyle = z.infer<typeof PanelLabelStyleSchema>;
+
+export const PanelFrameStyleSchema = z.enum(['none', 'subtle', 'card']);
+export type PanelFrameStyle = z.infer<typeof PanelFrameStyleSchema>;
+
+export const PanelLayoutSpecSchema = z.object({
+  columns: z.number().int().min(1).max(6).optional(),
+  gap: z.number().min(8).max(80).optional().default(22),
+  labelStyle: PanelLabelStyleSchema.optional().default('lower-paren'),
+  frame: PanelFrameStyleSchema.optional().default('subtle'),
+  alignHeights: z.boolean().optional().default(true),
 });
+export type PanelLayoutSpec = z.infer<typeof PanelLayoutSpecSchema>;
+
+const SpacingSpecSchema = z
+  .object({
+    node: z.number().min(10).max(200).optional(),
+    layer: z.number().min(16).max(260).optional(),
+    group: z.number().min(12).max(100).optional(),
+  })
+  .optional();
+
+export const PanelSpecSchema = z
+  .object({
+    id: z.string().min(1).optional(),
+    label: z.string().optional(),
+    title: z.string().optional(),
+    subtitle: z.string().optional(),
+    colSpan: z.number().int().min(1).max(6).optional().default(1),
+    direction: LayoutDirectionSchema.optional(),
+    cardStyle: CardStyleSchema.optional(),
+    padding: z.number().min(8).max(120).optional().default(18),
+    spacing: SpacingSpecSchema,
+    groups: z.array(GroupSpecSchema).optional().default([]),
+    nodes: z.array(NodeSpecSchema).optional().default([]),
+    edges: z.array(EdgeSpecSchema).optional().default([]),
+    plot: PlotSpecSchema.optional(),
+  })
+  .superRefine(({ nodes, plot }, ctx) => {
+    if (nodes.length && plot) {
+      ctx.addIssue({
+        code: 'custom',
+        message: 'A panel must use either plot or nodes, not both.',
+      });
+    }
+    if (!nodes.length && !plot) {
+      ctx.addIssue({
+        code: 'custom',
+        message: 'Panel must contain at least one node or a plot.',
+      });
+    }
+  });
+export type PanelSpec = z.infer<typeof PanelSpecSchema>;
+
+export const DiagramSpecSchema = z
+  .object({
+    title: z.string().optional(),
+    subtitle: z.string().optional(),
+    caption: z.string().optional(),
+    theme: ThemeIdSchema.optional().default('neurips'),
+    cardStyle: CardStyleSchema.optional(),
+    direction: LayoutDirectionSchema.optional().default('LR'),
+    padding: z.number().min(8).max(120).optional().default(32),
+    spacing: SpacingSpecSchema,
+    widthMode: WidthModeSchema.optional().default('auto'),
+    panelLayout: PanelLayoutSpecSchema.optional(),
+    panels: z.array(PanelSpecSchema).optional(),
+    groups: z.array(GroupSpecSchema).optional().default([]),
+    nodes: z.array(NodeSpecSchema).optional().default([]),
+    plot: PlotSpecSchema.optional(),
+    edges: z.array(EdgeSpecSchema).optional().default([]),
+  })
+  .superRefine(({ nodes, plot, panels }, ctx) => {
+    const hasNodes = nodes.length > 0;
+    const hasPlot = Boolean(plot);
+    const hasPanels = Boolean(panels && panels.length > 0);
+    const modes = Number(hasNodes) + Number(hasPlot) + Number(hasPanels);
+    if (modes > 1) {
+      ctx.addIssue({
+        code: 'custom',
+        message: 'Use only one of plot, nodes, or panels at the document root.',
+      });
+    }
+    if (modes === 0) {
+      ctx.addIssue({
+        code: 'custom',
+        message: 'Diagram must contain at least one node, a plot, or panels.',
+      });
+    }
+  });
 export type DiagramSpec = z.infer<typeof DiagramSpecSchema>;
 
 export interface PositionedNode {
@@ -298,6 +379,7 @@ export interface PositionedEdge {
 
 export interface DiagramLayout {
   plot?: import('./plot').ComputedPlotLayout;
+  panels?: import('./panels').ComputedPanelsLayout;
   spec: DiagramSpec;
   width: number;
   height: number;

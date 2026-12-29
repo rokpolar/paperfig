@@ -120,9 +120,10 @@ async function handleCheck(inputPath: string, asJson: boolean) {
       aspectRatio: score.aspectRatio,
     },
     counts: {
-      nodes: layout.nodes.length,
-      groups: layout.groups.length,
-      edges: layout.edges.length,
+      nodes: score.nodeCount,
+      groups: score.groupCount,
+      edges: score.edgeCount,
+      ...(layout.panels ? { panels: layout.panels.panels.length } : {}),
     },
     warnings: parsed.warnings,
     collisions,
@@ -131,12 +132,11 @@ async function handleCheck(inputPath: string, asJson: boolean) {
   if (asJson) {
     console.log(JSON.stringify(report, null, 2));
   } else {
+    const panelSuffix = layout.panels ? ` · ${layout.panels.panels.length}P` : '';
     console.log(
       `${ok ? '✓ PASS' : '✗ FAIL'}  ${path.basename(absInput)}  (Score: ${score.total}/100 · ${
         layout.width
-      }×${layout.height}px · ${layout.nodes.length}N/${layout.groups.length}G/${
-        layout.edges.length
-      }E)`
+      }×${layout.height}px · ${score.nodeCount}N/${score.groupCount}G/${score.edgeCount}E${panelSuffix})`
     );
     for (const w of parsed.warnings) console.log(`  [warn] ${w}`);
     for (const x of collisions.groupOverlaps) console.log(`  [group-overlap] ${x}`);

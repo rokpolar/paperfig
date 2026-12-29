@@ -1,4 +1,5 @@
 import { layoutPlot } from './plot';
+import { layoutPanels } from './panels';
 import ELK, { ElkNode, ElkExtendedEdge } from 'elkjs/lib/elk.bundled.js';
 import {
   DiagramLayout,
@@ -214,6 +215,7 @@ function findFeedbackEdgeIndices(spec: DiagramSpec): Set<number> {
 }
 
 export async function layoutDiagram(inputSpec: DiagramSpec): Promise<DiagramLayout> {
+  if (inputSpec.panels?.length) return layoutPanels(inputSpec, layoutDiagram);
   if (inputSpec.plot) return layoutPlot(inputSpec);
   const spec: DiagramSpec = { ...inputSpec, groups: breakGroupCycles(inputSpec.groups) };
   // Crisp, compact base spacing; ELK widens individual edges via elkEdge.labels without creating 180px voids
@@ -1609,6 +1611,62 @@ export interface LayoutCollisionReport {
  * Used by both the automated test suite and the PaperFig compiler/RLVR quality scorer.
  */
 export function auditLayoutCollisions(layout: DiagramLayout): LayoutCollisionReport {
+  if (layout.panels) {
+    const groupOverlaps: string[] = [];
+    const nodeOverlaps: string[] = [];
+    const edgeNodeIntersections: string[] = [];
+    const detachedEdges: string[] = [];
+    const labelNodeOverlaps: string[] = [];
+    const labelLabelOverlaps: string[] = [];
+    const clippedLabels: string[] = [];
+
+    const panels = layout.panels.panels;
+    for (let i = 0; i < panels.length; i++) {
+      for (let j = i + 1; j < panels.length; j++) {
+        if (rectsOverlap(panels[i], panels[j], 0)) {
+          groupOverlaps.push(`panel ${panels[i].id}<>${panels[j].id}`);
+        }
+      }
+      if (
+        panels[i].x < 0 ||
+        panels[i].y < 0 ||
+        panels[i].x + panels[i].width > layout.width ||
+        panels[i].y + panels[i].height > layout.height
+      ) {
+        clippedLabels.push(`panel ${panels[i].id} out of bounds`);
+      }
+      const sub = auditLayoutCollisions(panels[i].layout);
+      const tag = `[${panels[i].badge || panels[i].id}] `;
+      for (const x of sub.groupOverlaps) groupOverlaps.push(`${tag}${x}`);
+      for (const x of sub.nodeOverlaps) nodeOverlaps.push(`${tag}${x}`);
+      for (const x of sub.edgeNodeIntersections) edgeNodeIntersections.push(`${tag}${x}`);
+      for (const x of sub.detachedEdges) detachedEdges.push(`${tag}${x}`);
+      for (const x of sub.labelNodeOverlaps) labelNodeOverlaps.push(`${tag}${x}`);
+      for (const x of sub.labelLabelOverlaps) labelLabelOverlaps.push(`${tag}${x}`);
+      for (const x of sub.clippedLabels) clippedLabels.push(`${tag}${x}`);
+    }
+
+    const totalIssues =
+      groupOverlaps.length +
+      nodeOverlaps.length +
+      edgeNodeIntersections.length +
+      detachedEdges.length +
+      labelNodeOverlaps.length +
+      labelLabelOverlaps.length +
+      clippedLabels.length;
+
+    return {
+      groupOverlaps,
+      nodeOverlaps,
+      edgeNodeIntersections,
+      detachedEdges,
+      labelNodeOverlaps,
+      labelLabelOverlaps,
+      clippedLabels,
+      totalIssues,
+    };
+  }
+
   const nodeOverlaps: string[] = [];
   const edgeNodeIntersections: string[] = [];
   const detachedEdges: string[] = [];

@@ -52,59 +52,84 @@ export function parseDiagramYaml(yamlText: string): DiagramParseOutcome {
     const spec = parsed.data;
     const warnings: string[] = [];
 
-    const nodeIds = new Set<string>();
-    for (const node of spec.nodes) {
-      if (nodeIds.has(node.id)) {
-        warnings.push(`Duplicate node id "${node.id}".`);
+    const validateGraph = (
+      nodes: NodeSpec[],
+      groups: GroupSpec[],
+      edges: EdgeSpec[],
+      prefix = ''
+    ) => {
+      const nodeIds = new Set<string>();
+      for (const node of nodes) {
+        if (nodeIds.has(node.id)) {
+          warnings.push(`${prefix}Duplicate node id "${node.id}".`);
+        }
+        nodeIds.add(node.id);
       }
-      nodeIds.add(node.id);
-    }
 
-    const groupIds = new Set<string>();
-    for (const group of spec.groups) {
-      if (groupIds.has(group.id)) {
-        warnings.push(`Duplicate group id "${group.id}".`);
+      const groupIds = new Set<string>();
+      for (const group of groups) {
+        if (groupIds.has(group.id)) {
+          warnings.push(`${prefix}Duplicate group id "${group.id}".`);
+        }
+        groupIds.add(group.id);
       }
-      groupIds.add(group.id);
-    }
 
-    for (const node of spec.nodes) {
-      if (node.icon && !hasKnownIcon(node.icon)) {
-        warnings.push(`Node "${node.id}" uses unknown icon "${node.icon}".`);
+      for (const node of nodes) {
+        if (node.icon && !hasKnownIcon(node.icon)) {
+          warnings.push(`${prefix}Node "${node.id}" uses unknown icon "${node.icon}".`);
+        }
+        if (node.group && !groupIds.has(node.group)) {
+          warnings.push(`${prefix}Node "${node.id}" references unknown group "${node.group}".`);
+        }
       }
-      if (node.group && !groupIds.has(node.group)) {
-        warnings.push(`Node "${node.id}" references unknown group "${node.group}".`);
-      }
-    }
 
-    const parentOf = new Map(spec.groups.map((g) => [g.id, g.parent]));
-    for (const group of spec.groups) {
-      if (nodeIds.has(group.id)) {
-        warnings.push(`Id "${group.id}" is used by both a node and a group.`);
+      const parentOf = new Map(groups.map((g) => [g.id, g.parent]));
+      for (const group of groups) {
+        if (nodeIds.has(group.id)) {
+          warnings.push(`${prefix}Id "${group.id}" is used by both a node and a group.`);
+        }
+        if (!group.parent) continue;
+        if (!groupIds.has(group.parent)) {
+          warnings.push(`${prefix}Group "${group.id}" references unknown parent "${group.parent}".`);
+          continue;
+        }
+        const seen = new Set<string>();
+        let curr: string | undefined = group.parent;
+        while (curr && curr !== group.id && !seen.has(curr)) {
+          seen.add(curr);
+          curr = parentOf.get(curr);
+        }
+        if (curr === group.id) {
+          warnings.push(
+            `${prefix}Group "${group.id}" is part of a parent cycle; the cycle is broken automatically.`
+          );
+        }
       }
-      if (!group.parent) continue;
-      if (!groupIds.has(group.parent)) {
-        warnings.push(`Group "${group.id}" references unknown parent "${group.parent}".`);
-        continue;
-      }
-      const seen = new Set<string>();
-      let curr: string | undefined = group.parent;
-      while (curr && curr !== group.id && !seen.has(curr)) {
-        seen.add(curr);
-        curr = parentOf.get(curr);
-      }
-      if (curr === group.id) {
-        warnings.push(`Group "${group.id}" is part of a parent cycle; the cycle is broken automatically.`);
-      }
-    }
 
-    for (const edge of spec.edges) {
-      if (!nodeIds.has(edge.from) && !groupIds.has(edge.from)) {
-        warnings.push(`Edge references unknown source "${edge.from}".`);
+      for (const edge of edges) {
+        if (!nodeIds.has(edge.from) && !groupIds.has(edge.from)) {
+          warnings.push(`${prefix}Edge references unknown source "${edge.from}".`);
+        }
+        if (!nodeIds.has(edge.to) && !groupIds.has(edge.to)) {
+          warnings.push(`${prefix}Edge references unknown target "${edge.to}".`);
+        }
       }
-      if (!nodeIds.has(edge.to) && !groupIds.has(edge.to)) {
-        warnings.push(`Edge references unknown target "${edge.to}".`);
-      }
+    };
+
+    if (spec.panels?.length) {
+      const panelIds = new Set<string>();
+      spec.panels.forEach((panel, idx) => {
+        const tag = panel.id ?? String.fromCharCode(97 + (idx % 26));
+        if (panel.id) {
+          if (panelIds.has(panel.id)) {
+            warnings.push(`Duplicate panel id "${panel.id}".`);
+          }
+          panelIds.add(panel.id);
+        }
+        validateGraph(panel.nodes, panel.groups, panel.edges, `[panel ${tag}] `);
+      });
+    } else {
+      validateGraph(spec.nodes, spec.groups, spec.edges);
     }
 
     return { ok: true, spec, warnings };

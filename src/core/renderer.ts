@@ -1,4 +1,5 @@
 import { renderPlotBodySvg, renderPlotFrameTextSvg, svgIdPrefix } from './plot';
+import { renderPanelChromeSvg } from './panels';
 export { renderPlotBodySvg } from './plot';
 import {
   CardStyle,
@@ -135,7 +136,12 @@ function leftAccentBarPath(x: number, y: number, barW: number, h: number, r: num
   );
 }
 
-function buildMarkerDefs(theme: ThemeDefinition, edges: PositionedEdge[], prefix = ''): string {
+function buildMarkerDefs(
+  theme: ThemeDefinition,
+  edges: PositionedEdge[],
+  prefix = '',
+  includeBgPattern = true
+): string {
   const markers = new Map<string, string>();
   for (const { spec } of edges) {
     if (spec.arrow === 'none') continue;
@@ -159,12 +165,12 @@ function buildMarkerDefs(theme: ThemeDefinition, edges: PositionedEdge[], prefix
 
   let bgPattern = '';
   const patColor = theme.patternColor ?? theme.gridColor;
-  if (theme.canvasPattern === 'grid' && patColor) {
+  if (includeBgPattern && theme.canvasPattern === 'grid' && patColor) {
     bgPattern =
       `<pattern id="${svgIdPrefix(prefix)}pf-${theme.id}-bg-pattern" width="24" height="24" patternUnits="userSpaceOnUse">` +
       `<path d="M 24 0 L 0 0 0 24" fill="none" ${paintAttr('stroke', patColor)} stroke-width="1"/>` +
       `</pattern>`;
-  } else if (theme.canvasPattern === 'dots' && patColor) {
+  } else if (includeBgPattern && theme.canvasPattern === 'dots' && patColor) {
     bgPattern =
       `<pattern id="${svgIdPrefix(prefix)}pf-${theme.id}-bg-pattern" width="20" height="20" patternUnits="userSpaceOnUse">` +
       `<circle cx="2" cy="2" r="1.15" ${paintAttr('fill', patColor)}/>` +
@@ -1057,6 +1063,28 @@ function renderHeader(layout: DiagramLayout, theme: ThemeDefinition): string {
   return `<g>${parts.join('')}</g>`;
 }
 
+function renderDiagramBodyLayers(
+  layout: DiagramLayout,
+  theme: ThemeDefinition,
+  cardStyle: CardStyle,
+  opts: RenderOptions
+): { defsInner: string; body: string } {
+  const rawDefs = buildMarkerDefs(theme, layout.edges, opts.idPrefix, false);
+  const defsInner = rawDefs.replace(/^<defs>|<\/defs>$/g, '');
+  const plot = layout.plot ? renderPlotBodySvg(layout.plot, theme, opts.idPrefix) : '';
+  const groups = layout.groups.map((g) => renderGroup(g, theme, cardStyle, opts)).join('');
+  const edges = layout.edges.map((e) => renderEdge(e, theme, cardStyle, opts)).join('');
+  const groupHeaders = layout.groups
+    .map((g) => renderGroupHeader(g, layout.edges, theme, opts))
+    .join('');
+  const edgeLabels = layout.edges.map((e) => renderEdgeLabel(e, theme, opts)).join('');
+  const nodes = layout.nodes.map((n) => renderNode(n, theme, cardStyle, opts)).join('');
+  return {
+    defsInner,
+    body: plot + groups + edges + groupHeaders + edgeLabels + nodes,
+  };
+}
+
 /**
  * Renders a DiagramLayout into 100% pure native SVG across 12 themes and 6 card styles.
  * Zero <foreignObject>, zero <script>, zero external CSS dependencies.
@@ -1073,18 +1101,71 @@ export function renderDiagramToSvg(layout: DiagramLayout, opts: RenderOptions = 
   const bgRect = opts.transparent
     ? ''
     : `<rect x="0" y="0" width="${width}" height="${height}" fill="${theme.background}"/>` +
-      (hasPattern ? `<rect x="0" y="0" width="${width}" height="${height}" fill="url(#${svgIdPrefix(opts.idPrefix)}pf-${theme.id}-bg-pattern)"/>` : '');
+      (hasPattern
+        ? `<rect x="0" y="0" width="${width}" height="${height}" fill="url(#${svgIdPrefix(opts.idPrefix)}pf-${theme.id}-bg-pattern)"/>`
+        : '');
 
-  const defs = buildMarkerDefs(theme, layout.edges, opts.idPrefix);
+  if (layout.panels) {
+    const outerDefs = buildMarkerDefs(theme, [], opts.idPrefix, true).replace(
+      /^<defs>|<\/defs>$/g,
+      ''
+    );
+    const defsParts: string[] = outerDefs ? [outerDefs] : [];
+    const panelBodies: string[] = [];
+
+    for (const panel of layout.panels.panels) {
+      const subPrefix = `${opts.idPrefix ? `${opts.idPrefix}-` : ''}p${panel.index}`;
+      const subCardStyle = opts.cardStyleOverride ?? panel.spec.cardStyle ?? cardStyle;
+      const subOpts: RenderOptions = {
+        ...opts,
+        idPrefix: subPrefix,
+        cardStyleOverride: subCardStyle,
+        transparent: true,
+      };
+      const rendered = renderDiagramBodyLayers(panel.layout, theme, subCardStyle, subOpts);
+      if (rendered.defsInner) defsParts.push(rendered.defsInner);
+
+      const chrome = renderPanelChromeSvg(
+        panel,
+        layout.panels.frame,
+        theme,
+        opts.cleanForExport ?? true
+      );
+      panelBodies.push(
+        chrome +
+          `<g transform="translate(${fmt(panel.contentX)}, ${fmt(panel.contentY)})">${rendered.body}</g>`
+      );
+    }
+
+    const header = renderHeader(layout, theme);
+    const caption =
+      layout.spec.caption && layout.panels.captionY !== undefined
+        ? renderRichLineSvg(layout.spec.caption, width / 2, layout.panels.captionY, {
+            fontSize: 11.5,
+            fontFamily: theme.fontFamily,
+            fontWeight: 400,
+            fill: theme.subtitleColor,
+          })
+        : '';
+
+    return (
+      `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" role="img" aria-label="${escapeXml(
+        parseRichSegments(layout.spec.title ?? 'PaperFig Composite Figure')
+          .map((seg) => seg.content)
+          .join('')
+      )}">` +
+      `<defs>${defsParts.join('')}</defs>` +
+      bgRect +
+      header +
+      panelBodies.join('') +
+      caption +
+      `</svg>`
+    );
+  }
+
+  const defs = buildMarkerDefs(theme, layout.edges, opts.idPrefix, true);
   const header = layout.plot ? renderPlotFrameTextSvg(layout.plot, theme) : renderHeader(layout, theme);
-  const plot = layout.plot ? renderPlotBodySvg(layout.plot, theme, opts.idPrefix) : '';
-  const groups = layout.groups.map((g) => renderGroup(g, theme, cardStyle, opts)).join('');
-  const edges = layout.edges.map((e) => renderEdge(e, theme, cardStyle, opts)).join('');
-  const groupHeaders = layout.groups
-    .map((g) => renderGroupHeader(g, layout.edges, theme, opts))
-    .join('');
-  const edgeLabels = layout.edges.map((e) => renderEdgeLabel(e, theme, opts)).join('');
-  const nodes = layout.nodes.map((n) => renderNode(n, theme, cardStyle, opts)).join('');
+  const { body } = renderDiagramBodyLayers(layout, theme, cardStyle, opts);
 
   return (
     `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" role="img" aria-label="${escapeXml(
@@ -1095,12 +1176,7 @@ export function renderDiagramToSvg(layout: DiagramLayout, opts: RenderOptions = 
     defs +
     bgRect +
     header +
-    plot +
-    groups +
-    edges +
-    groupHeaders +
-    edgeLabels +
-    nodes +
+    body +
     `</svg>`
   );
 }

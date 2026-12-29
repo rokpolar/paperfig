@@ -1,0 +1,138 @@
+title: Sparse Cross-Modal Routing — Architecture, Ablation, and Efficiency
+subtitle: End-to-end overview combining system architecture with empirical ablation and Pareto efficiency
+caption: '(a) Dual-stream encoder with top-$k$ cross-modal routing. (b) Ablation over routing budget $k$. (c) Accuracy vs. latency Pareto frontier.'
+theme: neurips
+widthMode: double-col
+padding: 28
+
+panelLayout:
+  columns: 2
+  gap: 20
+  labelStyle: lower-paren
+  frame: subtle
+  alignHeights: true
+
+panels:
+  - id: arch
+    title: 'Cross-Modal Top-$k$ Router Architecture'
+    colSpan: 2
+    direction: LR
+    padding: 16
+    spacing:
+      node: 26
+      layer: 66
+      group: 20
+    groups:
+      - id: g_enc
+        label: Modality Encoders
+        role: input
+        style: subtle
+      - id: g_route
+        label: 'Sparse Router Block (×N)'
+        role: attention
+        style: dashed
+    nodes:
+      - id: vis
+        label: Visual Encoder
+        sublabel: 'ViT-L · $[B, 256, D]$'
+        shape: stack
+        role: freeze
+        badge: Frozen
+        group: g_enc
+      - id: txt
+        label: Query Encoder
+        sublabel: '$Q \in \mathbb{R}^{L \times D}$'
+        shape: rounded
+        role: encoder
+        group: g_enc
+      - id: gate
+        label: 'Top-$k$ Gate'
+        sublabel: '$\mathrm{TopK}(QK^\top/\sqrt{d})$'
+        shape: diamond
+        role: attention
+        group: g_route
+      - id: fuse
+        label: Sparse Cross-Attn
+        sublabel: '$\mathcal{O}(LkD)$ FLOPs'
+        shape: rounded
+        role: attention
+        group: g_route
+      - id: mlp
+        label: SwiGLU FFN
+        sublabel: 'd_ff = 4D'
+        shape: stack
+        role: decoder
+        group: g_route
+      - id: head
+        label: Task Head
+        sublabel: '$\mathcal{L}_{\text{CE}} + \lambda \mathcal{L}_{\text{bal}}$'
+        shape: rounded
+        role: output
+    edges:
+      - { from: vis, to: gate, label: '$K, V$' }
+      - { from: txt, to: gate, label: '$Q$' }
+      - { from: gate, to: fuse, label: 'top-$k$' }
+      - { from: fuse, to: mlp }
+      - { from: mlp, to: head, label: '$[B, L, D]$' }
+      - from: txt
+        to: mlp
+        label: Residual
+        style: dashed
+        curve: curved
+        fromSide: bottom
+        toSide: bottom
+        arc: 50
+
+  - id: ablation
+    title: 'Routing Budget Ablation ($k$)'
+    padding: 14
+    plot:
+      kind: grouped-bar
+      height: 320
+      xLabel: 'Top-$k$ visual tokens'
+      yLabel: Accuracy
+      yDomain: [60, 92]
+      yUnit: '%'
+      categories: ['k=16', 'k=32', 'k=64', 'k=128']
+      baseline: { value: 86.2, label: 'Dense' }
+      series:
+        - name: Static pool
+          role: input
+          values: [69.4, 74.1, 78.3, 81.2]
+          errors: [1.1, 0.9, 0.8, 0.7]
+        - name: 'Sparse Router (Ours)'
+          role: encoder
+          highlight: true
+          values: [78.6, 83.4, 86.1, 86.4]
+          errors: [0.8, 0.7, 0.5, 0.5]
+
+  - id: pareto
+    title: Accuracy vs. Latency Frontier
+    padding: 14
+    plot:
+      kind: scatter
+      height: 320
+      xLabel: Latency (ms / image)
+      yLabel: Accuracy
+      xDomain: [5, 55]
+      yDomain: [70, 90]
+      yUnit: '%'
+      legend: inside-br
+      series:
+        - name: 'Ours (Pareto)'
+          role: encoder
+          connect: true
+          marker: diamond
+          points:
+            - { x: 11, y: 78.6, label: 'k=16' }
+            - { x: 16, y: 83.4, label: 'k=32' }
+            - { x: 23, y: 86.1, label: 'k=64', highlight: true }
+            - { x: 34, y: 86.4, label: 'k=128' }
+        - name: Baselines
+          role: attention
+          connect: false
+          marker: square
+          points:
+            - { x: 19, y: 76.2, label: 'Perceiver' }
+            - { x: 31, y: 81.5, label: 'Q-Former' }
+            - { x: 47, y: 86.2, label: 'Dense ViT' }

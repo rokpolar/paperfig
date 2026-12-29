@@ -1,0 +1,381 @@
+import {
+  DiagramLayout,
+  DiagramSpec,
+  PanelFrameStyle,
+  PanelLabelStyle,
+  PanelSpec,
+} from './schema';
+import { escapeXml, fmt, measureRichLine, renderRichLineSvg } from './math';
+import { ThemeDefinition } from './themes';
+
+export interface PositionedPanel {
+  index: number;
+  id: string;
+  badge: string;
+  spec: PanelSpec;
+  row: number;
+  col: number;
+  colSpan: number;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  headerHeight: number;
+  contentX: number;
+  contentY: number;
+  layout: DiagramLayout;
+}
+
+export interface ComputedPanelsLayout {
+  columns: number;
+  gap: number;
+  labelStyle: PanelLabelStyle;
+  frame: PanelFrameStyle;
+  alignHeights: boolean;
+  captionY?: number;
+  panels: PositionedPanel[];
+}
+
+export function formatPanelBadge(index: number, style: PanelLabelStyle, explicit?: string): string {
+  if (explicit !== undefined) return explicit;
+  if (style === 'none') return '';
+  const letter = String.fromCharCode(97 + (index % 26));
+  const suffix = index >= 26 ? String(Math.floor(index / 26)) : '';
+  const lower = `${letter}${suffix}`;
+  const upper = `${letter.toUpperCase()}${suffix}`;
+  switch (style) {
+    case 'lower-paren':
+      return `(${lower})`;
+    case 'upper-paren':
+      return `(${upper})`;
+    case 'lower-bold':
+      return lower;
+    case 'upper-bold':
+      return upper;
+  }
+}
+
+export function buildSubPanelSpec(root: DiagramSpec, panel: PanelSpec): DiagramSpec {
+  return {
+    theme: root.theme,
+    cardStyle: panel.cardStyle ?? root.cardStyle,
+    direction: panel.direction ?? root.direction,
+    padding: panel.padding ?? 18,
+    spacing: panel.spacing ?? root.spacing,
+    widthMode: 'auto',
+    groups: panel.groups ?? [],
+    nodes: panel.nodes ?? [],
+    edges: panel.edges ?? [],
+    plot: panel.plot,
+  };
+}
+
+function measurePanelHeader(badge: string, panel: PanelSpec): { width: number; height: number } {
+  const hasHeader = Boolean(badge || panel.title || panel.subtitle);
+  if (!hasHeader) return { width: 0, height: 0 };
+
+  const badgeM = badge ? measureRichLine(badge, 12.5, true) : { width: 0, height: 0 };
+  const titleM = panel.title ? measureRichLine(panel.title, 12.5, true) : { width: 0, height: 0 };
+  const subM = panel.subtitle ? measureRichLine(panel.subtitle, 10.5, false) : { width: 0, height: 0 };
+
+  const topLineW = badgeM.width + (badge && panel.title ? 8 : 0) + titleM.width;
+  const width = Math.ceil(Math.max(topLineW, subM.width) + 28);
+  const topLineH = Math.max(badgeM.height, titleM.height, 16);
+  const height = Math.ceil(topLineH + (panel.subtitle ? subM.height + 6 : 0) + 14);
+  return { width, height };
+}
+
+export async function layoutPanels(
+  spec: DiagramSpec,
+  layoutSingle: (subSpec: DiagramSpec) => Promise<DiagramLayout>
+): Promise<DiagramLayout> {
+  const panelSpecs = spec.panels ?? [];
+  const cfg = spec.panelLayout ?? {
+    gap: 22,
+    labelStyle: 'lower-paren' as const,
+    frame: 'subtle' as const,
+    alignHeights: true,
+  };
+
+  const gap = cfg.gap ?? 22;
+  const labelStyle = cfg.labelStyle ?? 'lower-paren';
+  const frame = cfg.frame ?? 'subtle';
+  const alignHeights = cfg.alignHeights ?? true;
+  const columns = Math.min(
+    Math.max(1, cfg.columns ?? (panelSpecs.length <= 3 ? panelSpecs.length : 2)),
+    Math.max(1, panelSpecs.length)
+  );
+
+  // Lay out every sub-panel in parallel
+  const subLayouts = await Promise.all(
+    panelSpecs.map((panel) => layoutSingle(buildSubPanelSpec(spec, panel)))
+  );
+
+  // Pack panels into rows respecting colSpan
+  interface PackedItem {
+    index: number;
+    spec: PanelSpec;
+    badge: string;
+    layout: DiagramLayout;
+    row: number;
+    col: number;
+    colSpan: number;
+    headerW: number;
+    headerH: number;
+    naturalW: number;
+    naturalH: number;
+  }
+
+  const packed: PackedItem[] = [];
+  let curRow = 0;
+  let curCol = 0;
+  for (let i = 0; i < panelSpecs.length; i++) {
+    const panel = panelSpecs[i];
+    const span = Math.min(columns, Math.max(1, panel.colSpan ?? 1));
+    if (curCol + span > columns) {
+      curRow++;
+      curCol = 0;
+    }
+    const badge = formatPanelBadge(i, labelStyle, panel.label);
+    const hdr = measurePanelHeader(badge, panel);
+    const sub = subLayouts[i];
+    const frameInset = frame === 'none' ? 4 : 12;
+    const naturalW = Math.ceil(Math.max(sub.width + frameInset * 2, hdr.width));
+    const naturalH = Math.ceil(hdr.height + sub.height + frameInset);
+    packed.push({
+      index: i,
+      spec: panel,
+      badge,
+      layout: sub,
+      row: curRow,
+      col: curCol,
+      colSpan: span,
+      headerW: hdr.width,
+      headerH: hdr.height,
+      naturalW,
+      naturalH,
+    });
+    curCol += span;
+    if (curCol >= columns) {
+      curRow++;
+      curCol = 0;
+    }
+  }
+
+  // Compute balanced column widths
+  const colWidths = Array.from({ length: columns }, () => 0);
+  for (const item of packed) {
+    if (item.colSpan === 1) {
+      colWidths[item.col] = Math.max(colWidths[item.col], item.naturalW);
+    }
+  }
+  // Ensure every column has a sensible base width if only multi-span panels touched it
+  const fallbackColW =
+    colWidths.some((w) => w > 0)
+      ? Math.max(...colWidths)
+      : Math.ceil(Math.max(...packed.map((p) => p.naturalW / p.colSpan), 320));
+  for (let c = 0; c < columns; c++) {
+    if (colWidths[c] === 0) colWidths[c] = fallbackColW;
+  }
+  // Expand spanned columns proportionally if a colSpan > 1 panel needs more horizontal room
+  for (const item of packed) {
+    if (item.colSpan <= 1) continue;
+    const spanCols = colWidths.slice(item.col, item.col + item.colSpan);
+    const currentSpanW =
+      spanCols.reduce((a, b) => a + b, 0) + gap * (item.colSpan - 1);
+    if (item.naturalW > currentSpanW) {
+      const deficit = item.naturalW - currentSpanW;
+      const total = spanCols.reduce((a, b) => a + b, 0) || 1;
+      for (let k = 0; k < item.colSpan; k++) {
+        colWidths[item.col + k] += Math.ceil((deficit * spanCols[k]) / total);
+      }
+    }
+  }
+
+  // Refit auto-sized plot panels to gracefully fill their assigned column width
+  const frameInset = frame === 'none' ? 4 : 12;
+  await Promise.all(
+    packed.map(async (item) => {
+      if (!item.spec.plot || item.spec.plot.width !== undefined) return;
+      const targetColW =
+        colWidths.slice(item.col, item.col + item.colSpan).reduce((a, b) => a + b, 0) +
+        gap * (item.colSpan - 1);
+      const targetInnerW = Math.floor(targetColW - frameInset * 2);
+      if (targetInnerW > item.layout.width + 24) {
+        const resizedSpec = buildSubPanelSpec(spec, {
+          ...item.spec,
+          plot: { ...item.spec.plot, width: targetInnerW },
+        });
+        const resized = await layoutSingle(resizedSpec);
+        item.layout = resized;
+        item.naturalW = Math.ceil(Math.max(resized.width + frameInset * 2, item.headerW));
+        item.naturalH = Math.ceil(item.headerH + resized.height + frameInset);
+      }
+    })
+  );
+
+  // Compute row heights
+  const numRows = packed.reduce((m, p) => Math.max(m, p.row + 1), 0);
+  const rowHeights = Array.from({ length: numRows }, () => 0);
+  for (const item of packed) {
+    rowHeights[item.row] = Math.max(rowHeights[item.row], item.naturalH);
+  }
+
+  const pad = spec.padding ?? 32;
+  const titleM = spec.title ? measureRichLine(spec.title, 17, true) : null;
+  const subM = spec.subtitle ? measureRichLine(spec.subtitle, 12, false) : null;
+  const captionM = spec.caption ? measureRichLine(spec.caption, 11.5, false) : null;
+
+  const headerHeight =
+    (titleM ? Math.ceil(titleM.height) + 8 : 0) +
+    (subM ? Math.ceil(subM.height) + 8 : 0) +
+    (titleM || subM ? 10 : 0);
+  const footerHeight = captionM ? Math.ceil(captionM.height) + 22 : 0;
+
+  const gridWidth = colWidths.reduce((a, b) => a + b, 0) + gap * Math.max(0, columns - 1);
+  const gridHeight = rowHeights.reduce((a, b) => a + b, 0) + gap * Math.max(0, numRows - 1);
+
+  const minHeaderW = Math.max(titleM?.width ?? 0, subM?.width ?? 0, captionM?.width ?? 0);
+  const width = Math.ceil(Math.max(gridWidth, minHeaderW) + pad * 2);
+  const height = Math.ceil(pad + headerHeight + gridHeight + footerHeight + pad);
+
+  const gridOriginX = Math.round((width - gridWidth) / 2);
+  const gridOriginY = pad + headerHeight;
+
+  const colOffsets: number[] = [];
+  let cx = gridOriginX;
+  for (let c = 0; c < columns; c++) {
+    colOffsets.push(cx);
+    cx += colWidths[c] + gap;
+  }
+
+  const rowOffsets: number[] = [];
+  let cy = gridOriginY;
+  for (let r = 0; r < numRows; r++) {
+    rowOffsets.push(cy);
+    cy += rowHeights[r] + gap;
+  }
+
+  const positioned: PositionedPanel[] = packed.map((item) => {
+    const px = colOffsets[item.col];
+    const py = rowOffsets[item.row];
+    const pw =
+      colWidths.slice(item.col, item.col + item.colSpan).reduce((a, b) => a + b, 0) +
+      gap * (item.colSpan - 1);
+    const ph = alignHeights ? rowHeights[item.row] : item.naturalH;
+
+    const frameInset = frame === 'none' ? 4 : 12;
+    const availW = pw - frameInset * 2;
+    const availH = ph - item.headerH - frameInset;
+    const contentX = Math.round(px + frameInset + Math.max(0, (availW - item.layout.width) / 2));
+    const contentY = Math.round(py + item.headerH + Math.max(0, (availH - item.layout.height) / 2));
+
+    return {
+      index: item.index,
+      id: item.spec.id ?? `panel_${item.index + 1}`,
+      badge: item.badge,
+      spec: item.spec,
+      row: item.row,
+      col: item.col,
+      colSpan: item.colSpan,
+      x: px,
+      y: py,
+      width: pw,
+      height: ph,
+      headerHeight: item.headerH,
+      contentX,
+      contentY,
+      layout: item.layout,
+    };
+  });
+
+  const captionY = captionM ? height - pad - captionM.height / 2 : undefined;
+
+  return {
+    spec,
+    width,
+    height,
+    offsetX: 0,
+    offsetY: 0,
+    headerHeight,
+    panels: {
+      columns,
+      gap,
+      labelStyle,
+      frame,
+      alignHeights,
+      captionY,
+      panels: positioned,
+    },
+    nodes: [],
+    groups: [],
+    edges: [],
+    nodeMap: new Map(),
+    groupMap: new Map(),
+  };
+}
+
+export function renderPanelChromeSvg(
+  panel: PositionedPanel,
+  frame: PanelFrameStyle,
+  theme: ThemeDefinition,
+  cleanForExport = true
+): string {
+  const parts: string[] = [];
+  const { x, y, width, height, badge, spec } = panel;
+  const r = Math.max(6, theme.borderRadius);
+
+  if (frame === 'card') {
+    parts.push(
+      `<rect x="${fmt(x)}" y="${fmt(y)}" width="${fmt(width)}" height="${fmt(height)}" rx="${r}" ry="${r}" fill="${theme.surfaceFill}" stroke="${theme.surfaceBorder}" stroke-width="1.15"/>`
+    );
+  } else if (frame === 'subtle') {
+    parts.push(
+      `<rect x="${fmt(x)}" y="${fmt(y)}" width="${fmt(width)}" height="${fmt(height)}" rx="${r}" ry="${r}" fill="${theme.surfaceFill}" fill-opacity="0.45" stroke="${theme.surfaceBorder}" stroke-opacity="0.8" stroke-width="1"/>`
+    );
+  }
+
+  // Top-left panel label: bold "(a)" + optional title + optional subtitle
+  if (badge || spec.title || spec.subtitle) {
+    let cursorX = x + 14;
+    const baselineCenterY = y + 18;
+    if (badge) {
+      const bm = measureRichLine(badge, 12.5, true);
+      parts.push(
+        renderRichLineSvg(badge, cursorX + bm.width / 2, baselineCenterY, {
+          fontSize: 12.5,
+          fontFamily: theme.fontFamily,
+          fontWeight: 700,
+          fill: theme.titleColor,
+        })
+      );
+      cursorX += bm.width + 8;
+    }
+    if (spec.title) {
+      const tm = measureRichLine(spec.title, 12.5, true);
+      parts.push(
+        renderRichLineSvg(spec.title, cursorX + tm.width / 2, baselineCenterY, {
+          fontSize: 12.5,
+          fontFamily: theme.fontFamily,
+          fontWeight: 600,
+          fill: theme.titleColor,
+        })
+      );
+    }
+    if (spec.subtitle) {
+      const sm = measureRichLine(spec.subtitle, 10.5, false);
+      parts.push(
+        renderRichLineSvg(spec.subtitle, x + 14 + sm.width / 2, baselineCenterY + 16, {
+          fontSize: 10.5,
+          fontFamily: theme.fontFamily,
+          fontWeight: 400,
+          fill: theme.subtitleColor,
+        })
+      );
+    }
+  }
+
+  return cleanForExport
+    ? `<g>${parts.join('')}</g>`
+    : `<g data-pf-panel-chrome="${escapeXml(panel.id)}">${parts.join('')}</g>`;
+}

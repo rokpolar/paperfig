@@ -309,7 +309,19 @@ export function layoutPlot(spec: DiagramSpec): DiagramLayout {
   const thickness = stride * (groupSize === 1 ? 0.8 : 0.89);
   let datum = 0;
   series.forEach((s, index) => {
-    if (!bars) plot.traces.push(trace(s, index, X, Y));
+    if (!bars) {
+      plot.traces.push(trace(s, index, X, Y));
+      if (s.connect && s.points.length > 1) {
+        for (let k = 0; k < s.points.length - 1; k++) {
+          const x1 = X(s.points[k].x), y1 = Y(s.points[k].y);
+          const x2 = X(s.points[k + 1].x), y2 = Y(s.points[k + 1].y);
+          for (const t of [0.25, 0.5, 0.75]) {
+            const mx = x1 + (x2 - x1) * t, my = y1 + (y2 - y1) * t;
+            obstacles.push({ x: mx - 4, y: my - 4, width: 8, height: 8 });
+          }
+        }
+      }
+    }
     for (const d of s.points) {
       const m = dataLabels[datum++];
       const u = X(d.x) + (groupSize > 1 ? (index - (groupSize - 1) / 2) * stride : 0);
