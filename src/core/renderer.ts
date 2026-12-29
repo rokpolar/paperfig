@@ -32,6 +32,7 @@ export interface RenderOptions {
   selectedId?: string | null;
   selectedType?: 'node' | 'group' | 'edge' | null;
   cleanForExport?: boolean;
+  inlineArrowheads?: boolean;
 }
 
 /** SVG 1.1 paint: rgba() is not valid there (Illustrator paints it solid black), so split out the alpha. */
@@ -897,6 +898,33 @@ function computeEdgeLabelPoint(edge: PositionedEdge): { x: number; y: number } {
   return bestMid;
 }
 
+function renderInlineArrowhead(
+  tip: { x: number; y: number },
+  from: { x: number; y: number },
+  color: string,
+  sw: number
+): string {
+  const dx = tip.x - from.x;
+  const dy = tip.y - from.y;
+  const len = Math.hypot(dx, dy);
+  if (len < 1e-4) return '';
+  const ux = dx / len;
+  const uy = dy / len;
+  const px = -uy;
+  const py = ux;
+  // Matches marker viewBox 0..10 (M 1 1.5 L 8.8 5 L 1 8.5 z, markerWidth 6.5 * sw)
+  const scale = 0.65 * Math.max(1.2, sw);
+  const back = 7.8 * scale;
+  const halfW = 3.5 * scale;
+  const baseX = tip.x - ux * back;
+  const baseY = tip.y - uy * back;
+  const p1x = baseX + px * halfW;
+  const p1y = baseY + py * halfW;
+  const p2x = baseX - px * halfW;
+  const p2y = baseY - py * halfW;
+  return `<polygon points="${fmt(tip.x)},${fmt(tip.y)} ${fmt(p1x)},${fmt(p1y)} ${fmt(p2x)},${fmt(p2y)}" fill="${color}"/>`;
+}
+
 function renderEdge(
   edge: PositionedEdge,
   theme: ThemeDefinition,
@@ -946,10 +974,15 @@ function renderEdge(
         : buildRoundedOrthogonalPath(points, 8);
   }
 
+  const useInlineArrows = Boolean(opts.inlineArrowheads);
   const markerEnd =
-    spec.arrow === 'end' || spec.arrow === 'both' ? ` marker-end="url(#${markerId(theme, markerKey, 'end', opts.idPrefix)})"` : '';
+    !useInlineArrows && (spec.arrow === 'end' || spec.arrow === 'both')
+      ? ` marker-end="url(#${markerId(theme, markerKey, 'end', opts.idPrefix)})"`
+      : '';
   const markerStart =
-    spec.arrow === 'both' ? ` marker-start="url(#${markerId(theme, markerKey, 'start', opts.idPrefix)})"` : '';
+    !useInlineArrows && spec.arrow === 'both'
+      ? ` marker-start="url(#${markerId(theme, markerKey, 'start', opts.idPrefix)})"`
+      : '';
 
   const parts: string[] = [];
   const dataAttrs = opts.cleanForExport
@@ -965,6 +998,30 @@ function renderEdge(
   parts.push(
     `<path d="${pathD}" fill="none" stroke="${strokeColor}" stroke-width="${sw}" stroke-linecap="round" stroke-linejoin="round"${dashAttr}${markerStart}${markerEnd}/>`
   );
+
+  if (useInlineArrows && spec.arrow !== 'none') {
+    const endTip = points[points.length - 1];
+    let endPrev = points[points.length - 2];
+    for (let i = points.length - 2; i >= 0; i--) {
+      if (Math.hypot(endTip.x - points[i].x, endTip.y - points[i].y) > 0.5) {
+        endPrev = points[i];
+        break;
+      }
+    }
+    parts.push(renderInlineArrowhead(endTip, endPrev, strokeColor, sw));
+
+    if (spec.arrow === 'both') {
+      const startTip = points[0];
+      let startNext = points[1];
+      for (let i = 1; i < points.length; i++) {
+        if (Math.hypot(startTip.x - points[i].x, startTip.y - points[i].y) > 0.5) {
+          startNext = points[i];
+          break;
+        }
+      }
+      parts.push(renderInlineArrowhead(startTip, startNext, strokeColor, sw));
+    }
+  }
 
   parts.push(`</g>`);
   return parts.join('');
@@ -1069,7 +1126,9 @@ function renderDiagramBodyLayers(
   cardStyle: CardStyle,
   opts: RenderOptions
 ): { defsInner: string; body: string } {
-  const rawDefs = buildMarkerDefs(theme, layout.edges, opts.idPrefix, false);
+  const rawDefs = opts.inlineArrowheads
+    ? ''
+    : buildMarkerDefs(theme, layout.edges, opts.idPrefix, false);
   const defsInner = rawDefs.replace(/^<defs>|<\/defs>$/g, '');
   const plot = layout.plot ? renderPlotBodySvg(layout.plot, theme, opts.idPrefix) : '';
   const groups = layout.groups.map((g) => renderGroup(g, theme, cardStyle, opts)).join('');
@@ -1163,7 +1222,12 @@ export function renderDiagramToSvg(layout: DiagramLayout, opts: RenderOptions = 
     );
   }
 
-  const defs = buildMarkerDefs(theme, layout.edges, opts.idPrefix, true);
+  const defs = buildMarkerDefs(
+    theme,
+    opts.inlineArrowheads ? [] : layout.edges,
+    opts.idPrefix,
+    true
+  );
   const header = layout.plot ? renderPlotFrameTextSvg(layout.plot, theme) : renderHeader(layout, theme);
   const { body } = renderDiagramBodyLayers(layout, theme, cardStyle, opts);
 

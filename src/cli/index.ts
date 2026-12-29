@@ -3,7 +3,14 @@ import path from 'node:path';
 import { version } from '../../package.json';
 import { parseDiagramYaml } from '../core/parser';
 import { auditLayoutCollisions, layoutDiagram } from '../core/layout';
-import { CardStyle, CardStyleSchema, ThemeId, ThemeIdSchema } from '../core/schema';
+import {
+  CardStyle,
+  CardStyleSchema,
+  ThemeId,
+  ThemeIdSchema,
+  WidthMode,
+  WidthModeSchema,
+} from '../core/schema';
 import { THEME_LIST } from '../core/themes';
 import {
   exportGithubReadmeBundle,
@@ -11,6 +18,7 @@ import {
   generateLatexFigureSnippet,
   slugifyFilename,
 } from '../export/svg';
+import { exportVectorPdf } from '../export/pdf';
 import { scoreDiagramYaml } from '../core/scorer';
 
 function printHelp() {
@@ -22,11 +30,13 @@ Usage:
   paperfig themes
 
 Build Options:
-  --out, -o <path>       Output file (.svg) or directory (for --readme-dual)
+  --out, -o <path>       Output file (.svg or .pdf) or directory (for --readme-dual)
+  --pdf                  Export true vector PDF (auto-enabled when --out ends with .pdf)
+  --width, -w <preset>   PDF column preset: auto | single-col | nature-single | neurips-text | double-col | nature-double
   --theme, -t <id>       Override theme (12 themes — run "paperfig themes" to list)
   --style, -s <style>    Override card chrome (soft-tint | header-band | left-accent | editorial | sketch | glass)
   --readme-dual          Export both light & dark GitHub README SVGs and print <picture> Markdown
-  --transparent          Omit solid background rect in exported SVG
+  --transparent          Omit solid background rect in exported SVG/PDF
   --latex                Print a copy-ready LaTeX \\begin{figure} snippet
 
 Check Options (Agent Self-Verification):
@@ -46,6 +56,7 @@ const BOOLEAN_FLAGS: Record<string, string> = {
   '--readme-dual': 'readmeDual',
   '--transparent': 'transparent',
   '--latex': 'latex',
+  '--pdf': 'pdf',
   '--json': 'json',
 };
 const VALUE_FLAGS: Record<string, string> = {
@@ -55,6 +66,8 @@ const VALUE_FLAGS: Record<string, string> = {
   '-t': 'theme',
   '--style': 'style',
   '-s': 'style',
+  '--width': 'width',
+  '-w': 'width',
 };
 
 function parseArgs(argv: string[]) {
@@ -224,6 +237,18 @@ async function main() {
     cardStyleOverride = parsedStyle.data;
   }
 
+  let widthModeOverride: WidthMode | undefined;
+  if (typeof flags.width === 'string') {
+    const parsedWidth = WidthModeSchema.safeParse(flags.width);
+    if (!parsedWidth.success) {
+      console.error(
+        `Error: Invalid width preset "${flags.width}". Valid presets: auto, single-col, nature-single, neurips-text, double-col, nature-double`
+      );
+      process.exit(1);
+    }
+    widthModeOverride = parsedWidth.data;
+  }
+
   const yamlText = fs.readFileSync(absInput, 'utf-8');
   const parsed = parseDiagramYaml(yamlText);
   if (!parsed.ok) {
@@ -272,10 +297,45 @@ async function main() {
     return;
   }
 
-  const outFile =
-    typeof flags.out === 'string'
-      ? path.resolve(process.cwd(), flags.out)
-      : path.join(path.dirname(absInput), `${baseName}.svg`);
+  const requestedOut = typeof flags.out === 'string' ? path.resolve(process.cwd(), flags.out) : undefined;
+  const outIsPdf = Boolean(requestedOut && requestedOut.toLowerCase().endsWith('.pdf'));
+  const wantPdf = Boolean(flags.pdf) || outIsPdf;
+
+  if (wantPdf) {
+    const pdfOut = outIsPdf
+      ? requestedOut!
+      : requestedOut
+        ? requestedOut.replace(/\.svg$/i, '') + '.pdf'
+        : path.join(path.dirname(absInput), `${baseName}.pdf`);
+    fs.mkdirSync(path.dirname(pdfOut), { recursive: true });
+    const { buffer, page } = await exportVectorPdf(layout, {
+      themeOverride,
+      cardStyleOverride,
+      transparent,
+      widthModeOverride,
+    });
+    fs.writeFileSync(pdfOut, buffer);
+    console.log(
+      `✓ Wrote ${pdfOut} (${page.widthInches}×${page.heightInches}in · ${page.widthPt}×${page.heightPt}pt · ${page.mode})`
+    );
+
+    if (requestedOut && !outIsPdf) {
+      fs.mkdirSync(path.dirname(requestedOut), { recursive: true });
+      const svg = exportStandaloneSvg(layout, { themeOverride, cardStyleOverride, transparent });
+      fs.writeFileSync(requestedOut, svg, 'utf-8');
+      console.log(`✓ Wrote ${requestedOut} (${layout.width}×${layout.height}px)`);
+    }
+
+    if (flags.latex) {
+      console.log('\nLaTeX Snippet:\n');
+      console.log(
+        generateLatexFigureSnippet(layout, `figures/${path.basename(pdfOut)}`, widthModeOverride)
+      );
+    }
+    return;
+  }
+
+  const outFile = requestedOut ?? path.join(path.dirname(absInput), `${baseName}.svg`);
 
   fs.mkdirSync(path.dirname(outFile), { recursive: true });
   const svg = exportStandaloneSvg(layout, { themeOverride, cardStyleOverride, transparent });
@@ -284,7 +344,7 @@ async function main() {
 
   if (flags.latex) {
     console.log('\nLaTeX Snippet:\n');
-    console.log(generateLatexFigureSnippet(layout, `figures/${baseName}.pdf`));
+    console.log(generateLatexFigureSnippet(layout, `figures/${baseName}.pdf`, widthModeOverride));
   }
 }
 

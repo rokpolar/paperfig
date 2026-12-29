@@ -1,4 +1,4 @@
-import { CardStyle, DiagramLayout, ThemeId } from '../core/schema';
+import { CardStyle, DiagramLayout, ThemeId, WidthMode } from '../core/schema';
 import { escapeXml } from '../core/math';
 import { renderDiagramToSvg } from '../core/renderer';
 
@@ -83,14 +83,19 @@ export function exportGithubReadmeBundle(
 
 export function generateLatexFigureSnippet(
   layout: DiagramLayout,
-  filename = 'figures/architecture.pdf'
+  filename = 'figures/architecture.pdf',
+  widthModeOverride?: WidthMode
 ): string {
   const caption =
     layout.spec.caption ||
     layout.spec.title ||
     'Overview of the proposed architecture.';
   const label = `fig:${slugifyFilename(layout.spec.title)}`;
-  const isDouble = layout.spec.widthMode === 'double-col' || layout.width > 580;
+  const mode = widthModeOverride ?? layout.spec.widthMode ?? 'auto';
+  const isDouble =
+    mode === 'double-col' ||
+    mode === 'nature-double' ||
+    (mode === 'auto' && layout.width > 580);
   const env = isDouble ? 'figure*' : 'figure';
 
   return `\\begin{${env}}[t]
