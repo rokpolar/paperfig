@@ -245,7 +245,12 @@ function renderGroup(
     opts.interactive && opts.selectedType === 'group' && opts.selectedId === spec.id
   );
   const groupChrome = theme.groupChrome ?? 'box';
-  const radius = groupChrome === 'legend-border' || groupChrome === 'top-rule' ? 0 : Math.max(4, theme.borderRadius + 1);
+  const radius =
+    groupChrome === 'legend-border' || groupChrome === 'top-rule' || theme.borderRadius === 0
+      ? 0
+      : groupChrome === 'soft-zone'
+        ? 10
+        : Math.max(4, theme.borderRadius + 1);
 
   const strokeDash =
     spec.style === 'dashed'
@@ -292,12 +297,19 @@ function renderGroup(
         isSelected ? '#2563EB' : theme.edgeColor
       }" stroke-opacity="${spec.style === 'dashed' ? '0.45' : '0.8'}" stroke-width="0.9" ${strokeDash}/>`
     );
-  } else if (groupChrome === 'band') {
-    // Nature / Distill editorial: quiet tinted surface band with zero dashed cage
+  } else if (groupChrome === 'soft-zone') {
+    // NeurIPS / DiT / DPO modern ML style: borderless neutral light-gray rounded zone
     parts.push(
       `<rect x="${fmt(x)}" y="${fmt(y)}" width="${fmt(width)}" height="${fmt(
         height
-      )}" rx="${radius}" ry="${radius}" fill="${pal.groupBg}" fill-opacity="0.78" stroke="none"/>`
+      )}" rx="${radius}" ry="${radius}" fill="${pal.groupBg}" fill-opacity="0.92" stroke="none"/>`
+    );
+  } else if (groupChrome === 'band') {
+    // Nature / TopoFormer editorial: crisp open tinted band (rx=0 when borderRadius=0)
+    parts.push(
+      `<rect x="${fmt(x)}" y="${fmt(y)}" width="${fmt(width)}" height="${fmt(
+        height
+      )}" rx="${radius}" ry="${radius}" fill="${pal.groupBg}" fill-opacity="0.72" stroke="none"/>`
     );
   } else if (groupChrome === 'legend-border') {
     // IEEE / IEC schematic frame: sharp 90° border starting at y + 10 so title breaks the top edge
@@ -990,12 +1002,22 @@ function renderNode(
     const bh = 15;
     const bx = x + width - bw + 4;
     const by = frontY - 7;
-    const badgeRx = theme.category === 'paper' ? '3' : '7.5';
-    badgeMarkup =
-      `<rect x="${fmt(bx)}" y="${fmt(by)}" width="${fmt(bw)}" height="${bh}" rx="${badgeRx}" ry="${badgeRx}" fill="${pal.badgeBg}" stroke="${theme.background}" stroke-width="1.1"/>` +
-      `<text x="${fmt(bx + bw / 2)}" y="${fmt(baselineFor(by + bh / 2, 9.2))}" text-anchor="middle" font-family="${escapeXml(
-        theme.monoFontFamily
-      )}" font-size="9.2" font-weight="600" fill="${pal.badgeText}">${escapeXml(spec.badge)}</text>`;
+    if (theme.id === 'neurips' || theme.id === 'nature' || theme.id === 'ieee' || theme.id === 'minimal-mono') {
+      // Quiet paper-grade hairline tag (no loud floating dark SaaS pill)
+      const tagRx = theme.borderRadius === 0 ? '0' : '2.5';
+      badgeMarkup =
+        `<rect x="${fmt(bx)}" y="${fmt(by)}" width="${fmt(bw)}" height="${bh}" rx="${tagRx}" ry="${tagRx}" fill="${theme.background}" stroke="${pal.stroke}" stroke-width="0.8"/>` +
+        `<text x="${fmt(bx + bw / 2)}" y="${fmt(baselineFor(by + bh / 2, 9))}" text-anchor="middle" font-family="${escapeXml(
+          theme.monoFontFamily
+        )}" font-size="9" font-weight="600" fill="${pal.text}">${escapeXml(spec.badge)}</text>`;
+    } else {
+      const badgeRx = theme.category === 'paper' ? '3' : '7.5';
+      badgeMarkup =
+        `<rect x="${fmt(bx)}" y="${fmt(by)}" width="${fmt(bw)}" height="${bh}" rx="${badgeRx}" ry="${badgeRx}" fill="${pal.badgeBg}" stroke="${theme.background}" stroke-width="1.1"/>` +
+        `<text x="${fmt(bx + bw / 2)}" y="${fmt(baselineFor(by + bh / 2, 9.2))}" text-anchor="middle" font-family="${escapeXml(
+          theme.monoFontFamily
+        )}" font-size="9.2" font-weight="600" fill="${pal.badgeText}">${escapeXml(spec.badge)}</text>`;
+    }
   }
 
   const selectionHalo = isSelected
@@ -1234,6 +1256,25 @@ function renderEdge(
     }
   }
 
+  if (spec.step !== undefined) {
+    const stepStr = String(spec.step);
+    const mid = computeEdgeLabelPoint(edge);
+    const sx = edge.labelBox ? edge.labelBox.x - 10 : mid.x;
+    const sy = edge.labelBox ? edge.labelBox.y + edge.labelBox.height / 2 : mid.y;
+    const r = Math.max(7, stepStr.length * 3.4 + 4);
+    const outlined = theme.id === 'ieee' || theme.id === 'nature';
+    parts.push(
+      `<circle cx="${fmt(sx)}" cy="${fmt(sy)}" r="${fmt(r)}" fill="${
+        outlined ? theme.background : theme.edgeColor
+      }" stroke="${theme.edgeColor}" stroke-width="1.05"/>` +
+        `<text x="${fmt(sx)}" y="${fmt(baselineFor(sy, 9.5))}" text-anchor="middle" font-family="${escapeXml(
+          theme.fontFamily
+        )}" font-size="9.5" font-weight="700" fill="${outlined ? theme.titleColor : theme.background}">${escapeXml(
+          stepStr
+        )}</text>`
+    );
+  }
+
   parts.push(`</g>`);
   return parts.join('');
 }
@@ -1407,6 +1448,7 @@ export function renderDiagramToSvg(layout: DiagramLayout, opts: RenderOptions = 
       const chrome = renderPanelChromeSvg(
         panel,
         layout.panels.frame,
+        layout.panels.labelPosition,
         theme,
         opts.cleanForExport ?? true
       );

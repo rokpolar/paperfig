@@ -7,9 +7,7 @@ padding: 28
 
 panelLayout:
   columns: 2
-  gap: 20
-  labelStyle: lower-paren
-  frame: subtle
+  gap: 24
   alignHeights: true
 
 panels:

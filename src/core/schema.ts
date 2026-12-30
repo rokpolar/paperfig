@@ -122,6 +122,7 @@ export const EdgeSpecSchema = z.object({
   from: z.string().min(1),
   to: z.string().min(1),
   label: z.string().optional(),
+  step: z.union([z.number().int().positive(), z.string().min(1)]).optional(),
   style: EdgeStyleSchema.optional().default('solid'),
   curve: EdgeCurveSchema.optional().default('orthogonal'),
   arrow: z.enum(['end', 'both', 'none']).optional().default('end'),
@@ -153,7 +154,7 @@ const plotOptions = {
   xUnit: z.string().optional(),
   yUnit: z.string().optional(),
   yFormat: z.string().optional(),
-  grid: z.boolean().default(true),
+  grid: z.boolean().optional(),
   showValues: z.boolean().optional(),
   legend: z.enum(['top', 'right', 'inside-tr', 'inside-tl', 'inside-br', 'inside-bl', 'none']).optional(),
   baseline: z.object({
@@ -262,11 +263,15 @@ export type PanelLabelStyle = z.infer<typeof PanelLabelStyleSchema>;
 export const PanelFrameStyleSchema = z.enum(['none', 'subtle', 'card']);
 export type PanelFrameStyle = z.infer<typeof PanelFrameStyleSchema>;
 
+export const PanelLabelPositionSchema = z.enum(['top', 'bottom']);
+export type PanelLabelPosition = z.infer<typeof PanelLabelPositionSchema>;
+
 export const PanelLayoutSpecSchema = z.object({
   columns: z.number().int().min(1).max(6).optional(),
   gap: z.number().min(8).max(80).optional().default(22),
-  labelStyle: PanelLabelStyleSchema.optional().default('lower-paren'),
-  frame: PanelFrameStyleSchema.optional().default('subtle'),
+  labelStyle: PanelLabelStyleSchema.optional(),
+  labelPosition: PanelLabelPositionSchema.optional(),
+  frame: PanelFrameStyleSchema.optional(),
   alignHeights: z.boolean().optional().default(true),
 });
 export type PanelLayoutSpec = z.infer<typeof PanelLayoutSpecSchema>;

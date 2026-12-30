@@ -262,7 +262,8 @@ async function main() {
     console.warn(`Warning: ${w}`);
   }
 
-  const layout = await layoutDiagram(parsed.spec);
+  const effectiveSpec = themeOverride ? { ...parsed.spec, theme: themeOverride } : parsed.spec;
+  const layout = await layoutDiagram(effectiveSpec);
   const inputStem = path.basename(absInput, path.extname(absInput));
   const baseName = slugifyFilename(inputStem);
   const transparent = Boolean(flags.transparent);

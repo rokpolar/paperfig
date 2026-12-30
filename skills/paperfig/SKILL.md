@@ -19,8 +19,12 @@ Generate crisp, zero-overlap, **100% pure native SVG** and **true vector PDF** f
   - **Architecture / Pipeline (`nodes:` + `groups:` + `edges:`)**: Model blocks, systems, workflows.
   - **Scientific Plot (`plot:`)**: `bar`, `grouped-bar`, `line` (with confidence bands & log scale), or `scatter` (Pareto frontiers) sharing all 12 themes & inline `$LaTeX$`.
   - **Multi-Panel Composite (`panels:` + `panelLayout:`)**: Combine `(a)` architecture + `(b)` ablation bar chart + `(c)` scaling/Pareto curve in a single aligned grid (use `colSpan: 2` for a full-width top architecture panel and omit `plot.width` so plots auto-fill their columns cleanly!).
-- **Academic Paper Mode** (LaTeX / arXiv / conference):
-  - Themes: `neurips` (default), `cvpr-vivid` (`header-band`), `nature` (`editorial`), `ieee` (B&W print serif), `minimal-mono` (Swiss mono), `handdrawn-paper` (`sketch`).
+- **Academic Paper Mode — Choose the Exact Venue Grammar** (each theme encodes real published structural rules, not just color swaps):
+  - `neurips` (**NeurIPS / ICLR / ICML** — grounded in DiT, Mamba, VAR, DPO): borderless flat pastel washes on neutral light-gray regions, crisp black arrows, frameless multi-panel grids, Seaborn Deep plot palette, sharp `rx=0` bars.
+  - `cvpr-vivid` (**CVPR / ICCV / ECCV** — grounded in VGGT, SAM, ControlNet, Grounding DINO): matched-hue `1.6px` crisp strokes, dashed rounded stage boxes, 4-spine boxed plots.
+  - `nature` (**Nature Portfolio** — grounded in official Nature guide + AlphaFold 3, GNoME, scGPT): Helvetica sans-serif, sharp `rx=0` `0.75px` hairline boxes, **frameless bold lowercase `a`, `b`, `c`** (no parens!), gridless opaque NPG bars, capless error whiskers, frameless legends.
+  - `ieee` (**IEEE TPAMI / TC & SOSP / OSDI** — grounded in official IEEE guide + vLLM, IEEE TC/TPAMI): STIX serif, sharp 90° schematics, title-breaks-top-border frames, **centered `(a)/(b)` captions below panels**, 4-spine dashed-grid plots, true SVG hatched B&W print bars, hollow+filled markers, optional circled `step:` edge numbers.
+  - `minimal-mono` (**MIT Press / MetaDB / Tufte**): pure monochrome (crimson strictly on `loss`), open top-rule section headers (no box cages), sharp 90° hairlines, open chevron (`>`) arrows, hatched B&W plots.
   - Export directly to vector PDF with exact venue column presets: `--width single-col` (3.25 in), `nature-single` (89 mm), `neurips-text` (5.5 in), `double-col` (6.75 in), `nature-double` (183 mm).
 - **GitHub README Mode** (repository / docs):
   - Themes: `github-light` / `github-dark` (dual `<picture>`), `stripe-clean` (`left-accent`), `vercel-dark` (`glass`), `blueprint` (engineering grid), `chalkboard` (dark sketch).

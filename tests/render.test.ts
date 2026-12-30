@@ -259,34 +259,95 @@ describe('theme contrast (WCAG)', () => {
   });
 });
 
-describe('publication graphic grammars', () => {
-  const sample = `groups:
+describe('publication graphic grammars (evidence-backed)', () => {
+  const sampleDiagram = `groups:
   - { id: g1, label: Stage A, role: input, style: solid }
 nodes:
   - { id: a, label: Encoder, role: encoder, group: g1 }
   - { id: b, label: Decoder, role: decoder }
 edges:
-  - { from: a, to: b, label: z }`;
+  - { from: a, to: b, label: z, step: 1 }`;
 
-  it('gives ieee, minimal-mono, nature, and neurips distinct structural SVG grammars', async () => {
-    const layout = await layoutOf(sample);
-    const ieee = exportStandaloneSvg(layout, { themeOverride: 'ieee' });
-    const mono = exportStandaloneSvg(layout, { themeOverride: 'minimal-mono' });
-    const nature = exportStandaloneSvg(layout, { themeOverride: 'nature' });
-    const neurips = exportStandaloneSvg(layout, { themeOverride: 'neurips' });
+  const sampleBar = `plot:
+  kind: grouped-bar
+  categories: ['A', 'B']
+  series:
+    - { name: Base, values: [40, 55], errors: [3, 2] }
+    - { name: Ours, values: [62, 78], errors: [2, 1.5] }`;
 
-    for (const svg of [ieee, mono, nature, neurips]) {
-      assertPureSvg(svg, layout.width, layout.height);
+  const sampleLine = `plot:
+  kind: line
+  series:
+    - { name: M1, points: [{ x: 1, y: 10 }, { x: 2, y: 20 }] }
+    - { name: M2, points: [{ x: 1, y: 14 }, { x: 2, y: 28 }] }`;
+
+  it('distinguishes neurips, cvpr-vivid, nature, ieee, and minimal-mono structurally', async () => {
+    const dLayout = await layoutOf(sampleDiagram);
+    const bLayout = await layoutOf(sampleBar);
+    const lLayout = await layoutOf(sampleLine);
+
+    const neuripsD = exportStandaloneSvg(dLayout, { themeOverride: 'neurips' });
+    const cvprD = exportStandaloneSvg(dLayout, { themeOverride: 'cvpr-vivid' });
+    const natureD = exportStandaloneSvg(dLayout, { themeOverride: 'nature' });
+    const ieeeD = exportStandaloneSvg(dLayout, { themeOverride: 'ieee' });
+    const monoD = exportStandaloneSvg(dLayout, { themeOverride: 'minimal-mono' });
+
+    for (const svg of [neuripsD, cvprD, natureD, ieeeD, monoD]) {
+      assertPureSvg(svg, dLayout.width, dLayout.height);
     }
-    // IEEE: B&W hatch pattern + legend-cutout sharp frame
-    expect(ieee).toContain('pf-ieee-hatch-diag');
-    // Minimal Mono (MIT Press): open top-rule line + uppercase tracked header + chevron marker
-    expect(mono).toContain('STAGE A');
-    expect(mono).toContain('letter-spacing="0.9"');
-    expect(mono).toContain('M 2.0 1.8 L 8.2 5 L 2.0 8.2');
-    // Nature: borderless color blocks + stroke-free background band
-    expect(nature).toContain('fill-opacity="0.78" stroke="none"');
-    // NeurIPS: TikZ Stealth marker
-    expect(neurips).toContain('M 0.6 1.8 L 9.2 5 L 0.6 8.2 L 2.8 5 z');
+
+    // NeurIPS: DiT/Mamba borderless pastel nodes + neutral soft-zone group + Stealth arrows
+    expect(neuripsD).toContain('fill="#D6E6FB" stroke="none"');
+    expect(neuripsD).toContain('M 0.6 1.8 L 9.2 5 L 0.6 8.2 L 2.8 5 z');
+    // CVPR: matched-hue crisp 1.6px strokes (SAM/VGGT)
+    expect(cvprD).toContain('stroke="#4D9955" stroke-width="1.6"');
+    // Nature: Helvetica sans + sharp rx=0 0.75px hairlines (AlphaFold 3)
+    expect(natureD).toContain('Helvetica');
+    expect(natureD).toContain('stroke-width="0.75"');
+    // IEEE: sharp 90deg schematic + legend-border frame + outlined step circle (vLLM/IEEE)
+    expect(ieeeD).toContain('stroke="#000000" stroke-width="1.05"');
+    expect(ieeeD).not.toContain('pf-ieee-hatch-diag');
+    // Minimal Mono (MIT Press / MetaDB): open top-rule + uppercase tracked header + open chevron
+    expect(monoD).toContain('STAGE A');
+    expect(monoD).toContain('letter-spacing="0.9"');
+    expect(monoD).toContain('M 2.0 1.8 L 8.2 5 L 2.0 8.2');
+
+    // Plot grammars:
+    const ieeeBar = exportStandaloneSvg(bLayout, { themeOverride: 'ieee' });
+    const natureBar = exportStandaloneSvg(bLayout, { themeOverride: 'nature' });
+    const neuripsBar = exportStandaloneSvg(bLayout, { themeOverride: 'neurips' });
+    const ieeeLine = exportStandaloneSvg(lLayout, { themeOverride: 'ieee' });
+    assertPureSvg(ieeeBar, bLayout.width, bLayout.height);
+    assertPureSvg(natureBar, bLayout.width, bLayout.height);
+    assertPureSvg(neuripsBar, bLayout.width, bLayout.height);
+    assertPureSvg(ieeeLine, lLayout.width, lLayout.height);
+
+    // IEEE bars use true SVG hatch patterns; IEEE lines use dashed gridlines
+    expect(ieeeBar).toContain('pf-ieee-phatch-diag');
+    expect(ieeeLine).toContain('stroke-dasharray="2.5 2.5"');
+    // Nature bars: opaque sharp solid fill, stroke="none", zero gridlines, NPG blue #0072B2
+    expect(natureBar).toContain('fill="#0072B2" fill-opacity="1" stroke="none"');
+    // NeurIPS bars: Seaborn Deep palette #4C72B0
+    expect(neuripsBar).toContain('#4C72B0');
+  });
+
+  it('applies venue-authentic multi-panel defaults (Nature bold a/b frameless, IEEE bottom (a)/(b))', async () => {
+    const mk = (theme: string) => `theme: ${theme}
+panels:
+  - { id: p1, title: Method, nodes: [{ id: a, label: A }] }
+  - { id: p2, title: Result, nodes: [{ id: b, label: B }] }`;
+
+    const natLayout = await layoutOf(mk('nature'));
+    expect(natLayout.panels!.frame).toBe('none');
+    expect(natLayout.panels!.labelStyle).toBe('lower-bold');
+    expect(natLayout.panels!.panels[0].badge).toBe('a');
+    expect(natLayout.panels!.panels[1].badge).toBe('b');
+
+    const ieeeLayout = await layoutOf(mk('ieee'));
+    expect(ieeeLayout.panels!.frame).toBe('none');
+    expect(ieeeLayout.panels!.labelPosition).toBe('bottom');
+    expect(ieeeLayout.panels!.panels[0].badge).toBe('(a)');
+    expect(ieeeLayout.panels!.panels[0].contentY).toBeLessThan(ieeeLayout.panels!.panels[0].y + 20);
+    assertPureSvg(exportStandaloneSvg(ieeeLayout), ieeeLayout.width, ieeeLayout.height);
   });
 });

@@ -52,6 +52,8 @@ interface Trace {
 export interface ComputedPlotLayout {
   area: Rect;
   horizontal: boolean;
+  isBar: boolean;
+  gridExplicit?: boolean;
   series: Series[];
   labels: Label[];
   grid: string;
@@ -60,6 +62,8 @@ export interface ComputedPlotLayout {
   bars: Bar[];
   symbols: SymbolMark[];
   errors: string;
+  errorStems: string;
+  errorCaps: string;
   reference?: { path: string; dash: string };
   legendBox?: Rect;
 }
@@ -246,7 +250,20 @@ export function layoutPlot(spec: DiagramSpec): DiagramLayout {
   const L = leftMargin, R = width - rightMargin, T = topMargin, B = height - bottomMargin;
   const area = { x: L, y: T, width: R - L, height: B - T };
   const plot: ComputedPlotLayout = {
-    area, horizontal, series, labels, axes: '', grid: '', bars: [], symbols: [], traces: [], errors: '',
+    area,
+    horizontal,
+    isBar: bars,
+    gridExplicit: p.grid,
+    series,
+    labels,
+    axes: '',
+    grid: '',
+    bars: [],
+    symbols: [],
+    traces: [],
+    errors: '',
+    errorStems: '',
+    errorCaps: '',
   };
   if (spec.title) labels.push(label('title', title, width / 2, pad + title.height / 2));
   if (spec.subtitle) labels.push(label('subtitle', subtitle, width / 2,
@@ -255,17 +272,18 @@ export function layoutPlot(spec: DiagramSpec): DiagramLayout {
   if (bottomName.text) labels.push(label('axis', bottomName, (L + R) / 2, B + depth + 20 + bottomName.height / 2));
   if (leftName.text) labels.push(label('axis', leftName, L - side + leftName.height / 2, (T + B) / 2, 'axis', -90));
 
+  const drawGrid = p.grid ?? true;
   plot.axes = `M${xy(L,T)}V${fmt(B)}H${fmt(R)}`;
   for (const m of bottom) {
     const u = L + area.width * m.at;
-    if (p.grid && (horizontal || !count) && m.at > 0) plot.grid += segment(u, T, u, B);
+    if (drawGrid && (horizontal || !count) && m.at > 0) plot.grid += segment(u, T, u, B);
     plot.axes += segment(u, B, u, B + 4);
     const shift = slant ? m.width / Math.SQRT2 / 2 : 0;
     labels.push(label('tick', m, u - shift, B + 10 + shift + m.height / (slant ? 2 * Math.SQRT2 : 2), 'muted', slant ? -45 : 0));
   }
   for (const m of left) {
     const v = horizontal ? T + area.height * m.at : B - area.height * m.at;
-    if (p.grid && !horizontal && m.at > 0) plot.grid += segment(L, v, R, v);
+    if (drawGrid && !horizontal && m.at > 0) plot.grid += segment(L, v, R, v);
     plot.axes += segment(L - 4, v, L, v);
     labels.push(label('tick', m, L - 10 - m.width / 2, v, 'muted'));
   }
@@ -346,7 +364,11 @@ export function layoutPlot(spec: DiagramSpec): DiagramLayout {
         const cap = bars ? Math.min(5, thickness * 0.32) : 4;
         const line = (a: number, b: number, c: number, e: number) =>
           horizontal ? segment(b,a,e,c) : segment(a,b,c,e);
-        plot.errors += line(u,low,u,high) + line(u-cap,low,u+cap,low) + line(u-cap,high,u+cap,high);
+        const stemSeg = line(u, low, u, high);
+        const capSeg = line(u - cap, low, u + cap, low) + line(u - cap, high, u + cap, high);
+        plot.errorStems += stemSeg;
+        plot.errorCaps += capSeg;
+        plot.errors += stemSeg + capSeg;
         const start = Math.min(low, high), length = Math.abs(high - low);
         obstacles.push(horizontal ? { x: start, y: u-cap, width: length, height: cap*2 }
           : { x: u-cap, y: start, width: cap*2, height: length });
@@ -431,10 +453,19 @@ function color(t: ThemeDefinition, ink: Ink) {
   return ink === 'axis' ? t.titleColor : ink === 'muted' ? t.subtitleColor : t.roles[ink].stroke;
 }
 
+function seriesInk(t: ThemeDefinition, s: Series, index: number): string {
+  const pal = t.plot?.palette;
+  if (pal && pal.length > 0) {
+    return pal[index % pal.length];
+  }
+  return color(t, s.role);
+}
+
 function textSvg(l: Label, t: ThemeDefinition) {
   const x = l.x + l.width / 2, y = l.y + l.height / 2;
+  const effectiveInk: Ink = l.kind === 'tick' && t.plot?.crispTicks ? 'axis' : l.ink;
   const text = renderRichLineSvg(l.text, x, y, {
-    fontFamily: t.fontFamily, fontSize: l.size, fontWeight: l.bold ? 700 : 400, fill: color(t, l.ink),
+    fontFamily: t.fontFamily, fontSize: l.size, fontWeight: l.bold ? 700 : 400, fill: color(t, effectiveInk),
   });
   return l.angle ? `<g transform="rotate(${l.angle} ${xy(x,y)})">${text}</g>` : text;
 }
@@ -453,10 +484,13 @@ function stroke(path: string, ink: string, width: number, pattern = '', opacity 
   return `<path d="${path}" fill="none" stroke="${ink}" stroke-width="${width}" stroke-opacity="${opacity}" stroke-linejoin="round" stroke-linecap="round"${style}/>`;
 }
 
-function symbolSvg(s: Series, t: ThemeDefinition, { x, y, radius: r, highlight }: SymbolMark) {
+function symbolSvg(s: Series, t: ThemeDefinition, { x, y, radius: r, highlight, index }: SymbolMark) {
   if (s.marker === 'none') return '';
-  const ink = color(t, s.role);
-  const paint = `fill="${ink}" stroke="${t.background}" stroke-width="1.1"`;
+  const ink = seriesInk(t, s, index);
+  const hollow = Boolean(t.plot?.hollowAltMarkers && index % 2 === 1);
+  const paint = hollow
+    ? `fill="${t.background}" stroke="${ink}" stroke-width="1.55"`
+    : `fill="${ink}" stroke="${t.background}" stroke-width="1.1"`;
   const halo = highlight ? `<circle cx="${fmt(x)}" cy="${fmt(y)}" r="${fmt(r+2)}" stroke="${ink}" fill="none" stroke-width="1.6"/>` : '';
   if (s.marker === 'circle') return halo + `<circle cx="${fmt(x)}" cy="${fmt(y)}" r="${fmt(r)}" ${paint}/>`;
   if (s.marker === 'square') return halo + `<rect ${rect({ x: x-r, y: y-r, width: r*2, height: r*2 })} ${paint}/>`;
@@ -466,14 +500,73 @@ function symbolSvg(s: Series, t: ThemeDefinition, { x, y, radius: r, highlight }
   return halo + `<path d="${d}" ${paint}/>`;
 }
 
-function barSvg(b: Bar, s: Series, t: ThemeDefinition, horizontal: boolean) {
-  const print = t.id === 'ieee' || t.id === 'minimal-mono';
-  const ink = color(t, s.role);
-  const opacity = print ? [0.25, 0.72, 0.44, 0.94][b.index % 4] : b.highlight ? 0.93 : 0.76;
-  const paint = `fill="${ink}" fill-opacity="${opacity}" stroke="${b.highlight ? t.titleColor : ink}" stroke-width="${b.highlight ? 2 : 1}"`;
-  if (print) return `<rect ${rect(b)} ${paint}/>`;
+const PLOT_HATCH_KINDS = ['solid', 'diag', 'diag-rev', 'cross', 'dots'] as const;
+function plotHatchId(t: ThemeDefinition, prefix: string, kind: typeof PLOT_HATCH_KINDS[number]): string {
+  return `${svgIdPrefix(prefix)}pf-${t.id}-phatch-${kind}`;
+}
+
+function buildPlotHatchDefs(t: ThemeDefinition, prefix: string): string {
+  if (!t.plot?.barHatched) return '';
+  const ink = t.titleColor;
+  return (
+    `<pattern id="${plotHatchId(t, prefix, 'diag')}" width="6" height="6" patternUnits="userSpaceOnUse">` +
+    `<path d="M -1 6 L 6 -1 M 0 7 L 7 0" fill="none" stroke="${ink}" stroke-opacity="0.42" stroke-width="0.9"/>` +
+    `</pattern>` +
+    `<pattern id="${plotHatchId(t, prefix, 'diag-rev')}" width="6" height="6" patternUnits="userSpaceOnUse">` +
+    `<path d="M 0 -1 L 7 6 M -1 0 L 6 7" fill="none" stroke="${ink}" stroke-opacity="0.42" stroke-width="0.9"/>` +
+    `</pattern>` +
+    `<pattern id="${plotHatchId(t, prefix, 'cross')}" width="6" height="6" patternUnits="userSpaceOnUse">` +
+    `<path d="M 0 6 L 6 0 M 0 0 L 6 6" fill="none" stroke="${ink}" stroke-opacity="0.36" stroke-width="0.8"/>` +
+    `</pattern>` +
+    `<pattern id="${plotHatchId(t, prefix, 'dots')}" width="5" height="5" patternUnits="userSpaceOnUse">` +
+    `<circle cx="2.5" cy="2.5" r="0.9" fill="${ink}" fill-opacity="0.45"/>` +
+    `</pattern>`
+  );
+}
+
+function barSvg(b: Bar, s: Series, t: ThemeDefinition, horizontal: boolean, idPrefix = '') {
+  const cfg = t.plot;
+  const sharp = cfg?.barRadius === 0 || t.id === 'ieee' || t.id === 'minimal-mono' || t.id === 'nature' || t.id === 'neurips';
+  const ink = seriesInk(t, s, b.index);
+  const hatched = Boolean(cfg?.barHatched);
+  const baseOpacity = hatched
+    ? [0.24, 0.34, 0.28, 0.44][b.index % 4]
+    : cfg?.barOpacity ?? (b.highlight ? 0.93 : 0.78);
+  const strokeMode = cfg?.barStroke ?? 'match';
+  const strokeColor =
+    strokeMode === 'none'
+      ? 'none'
+      : b.highlight
+        ? t.titleColor
+        : strokeMode === 'ink'
+          ? t.titleColor
+          : ink;
+  const strokeWidth =
+    strokeMode === 'none'
+      ? 0
+      : b.highlight
+        ? 1.7
+        : strokeMode === 'ink'
+          ? 0.9
+          : 1;
+  const paint = `fill="${ink}" fill-opacity="${baseOpacity}"${strokeWidth > 0 ? ` stroke="${strokeColor}" stroke-width="${strokeWidth}"` : ' stroke="none"'}`;
+  if (sharp) {
+    const hatchKind = hatched ? PLOT_HATCH_KINDS[b.index % PLOT_HATCH_KINDS.length] : 'solid';
+    const hatchOverlay =
+      hatched && hatchKind !== 'solid'
+        ? `<rect ${rect(b)} fill="url(#${plotHatchId(t, idPrefix, hatchKind)})" stroke="none"/>`
+        : '';
+    const borderRect =
+      hatched && strokeWidth > 0
+        ? `<rect ${rect(b)} fill="none" stroke="${strokeColor}" stroke-width="${strokeWidth}"/>`
+        : '';
+    if (hatched) {
+      return `<rect ${rect(b)} fill="${ink}" fill-opacity="${baseOpacity}" stroke="none"/>${hatchOverlay}${borderRect}`;
+    }
+    return `<rect ${rect(b)} ${paint}/>`;
+  }
   const w = horizontal ? b.height : b.width, h = horizontal ? b.width : b.height;
-  const r = Math.min(3.5, w / 4, h / 2);
+  const r = Math.min(cfg?.barRadius ?? 3.5, w / 4, h / 2);
   const local = (u: number, v: number) => {
     const length = b.reverse ? h - v : v;
     return horizontal ? xy(b.x + length, b.y + u) : xy(b.x + u, b.y + h - length);
@@ -489,25 +582,59 @@ export function svgIdPrefix(prefix = '') {
 /** Absolute canvas coordinates. The composer supplies its own frame, title and caption. */
 export function renderPlotBodySvg(plot: ComputedPlotLayout, t: ThemeDefinition, idPrefix = ''): string {
   const { area, labels, series, horizontal, reference, legendBox } = plot;
+  const cfg = t.plot;
   const clip = `${svgIdPrefix(idPrefix)}pf-${t.id}-plot-clip`;
+  const hatchDefs = plot.bars.length ? buildPlotHatchDefs(t, idPrefix) : '';
+  const showGrid =
+    plot.gridExplicit !== undefined
+      ? plot.gridExplicit
+      : cfg?.defaultGrid ?? true;
+  const gridStyle = cfg?.gridStyle ?? 'solid';
+  const gridMarkup =
+    showGrid && gridStyle !== 'none'
+      ? stroke(
+          plot.grid,
+          t.titleColor,
+          gridStyle === 'dashed' ? 0.65 : 0.85,
+          gridStyle === 'dashed' ? '2.5 2.5' : '',
+          gridStyle === 'dashed' ? 0.28 : 0.14
+        )
+      : '';
   const out = [
-    `<defs><clipPath id="${clip}"><rect ${rect(area)}/></clipPath></defs>`,
-    stroke(plot.grid, t.titleColor, 0.85, '', 0.14),
+    `<defs><clipPath id="${clip}"><rect ${rect(area)}/></clipPath>${hatchDefs}</defs>`,
+    gridMarkup,
     `<g clip-path="url(#${clip})">`,
   ];
   for (const trace of plot.traces) {
     for (const band of trace.bands)
-      out.push(`<path d="${band}" fill="${color(t,series[trace.index].role)}" fill-opacity="0.16"/>`);
+      out.push(`<path d="${band}" fill="${seriesInk(t, series[trace.index], trace.index)}" fill-opacity="0.16"/>`);
   }
-  for (const b of plot.bars) out.push(barSvg(b, series[b.index], t, horizontal));
+  for (const b of plot.bars) out.push(barSvg(b, series[b.index], t, horizontal, idPrefix));
   for (const trace of plot.traces) {
     const s = series[trace.index];
-    out.push(stroke(trace.line, color(t, s.role), 2.35, s.dash));
+    const effectiveDash = cfg?.solidLines ? '' : s.dash;
+    out.push(stroke(trace.line, seriesInk(t, s, trace.index), cfg?.lineWidth ?? 2.1, effectiveDash));
   }
-  if (reference) out.push(stroke(reference.path, t.titleColor, 1.45, reference.dash, 0.85));
-  out.push(stroke(plot.errors, t.titleColor, 1.4), '</g>', stroke(plot.axes, t.titleColor, 1.1));
+  if (reference) out.push(stroke(reference.path, t.titleColor, 1.2, reference.dash, 0.82));
+  const errPath = cfg?.errorCap === 0 ? plot.errorStems : plot.errors;
+  const axisW = cfg?.axisWidth ?? 1.05;
+  const extraFrame =
+    cfg?.boxedAxes && !plot.isBar
+      ? `M${xy(area.x, area.y)}H${fmt(area.x + area.width)}V${fmt(area.y + area.height)}`
+      : '';
+  out.push(
+    stroke(errPath, t.titleColor, cfg?.errorWidth ?? 1.2),
+    '</g>',
+    stroke(plot.axes + extraFrame, t.titleColor, axisW)
+  );
   for (const m of plot.symbols) out.push(symbolSvg(series[m.index], t, m));
-  if (legendBox) out.push(`<rect ${rect(legendBox)} rx="4" fill="${t.background}" fill-opacity="0.94" stroke="${t.titleColor}" stroke-opacity="0.18"/>`);
+  if (legendBox) {
+    const legendRx = t.borderRadius === 0 ? 0 : 3;
+    const legendStroke = cfg?.framelessLegend
+      ? 'stroke="none"'
+      : `stroke="${t.titleColor}" stroke-opacity="${t.borderRadius === 0 ? '0.45' : '0.2'}" stroke-width="0.85"`;
+    out.push(`<rect ${rect(legendBox)} rx="${legendRx}" fill="${t.background}" fill-opacity="0.94" ${legendStroke}/>`);
+  }
   let i = 0;
   for (const l of labels) {
     if (frameLabel(l)) continue;
@@ -515,10 +642,11 @@ export function renderPlotBodySvg(plot: ComputedPlotLayout, t: ThemeDefinition, 
       const s = series[i];
       const x = l.x - 20, y = l.y + l.height / 2;
       if (plot.bars.length) {
-        out.push(barSvg({ index: i, x: x-8, y: y-5, width: 16, height: 10, highlight: s.highlight, reverse: false }, s, t, false));
+        out.push(barSvg({ index: i, x: x-8, y: y-5, width: 16, height: 10, highlight: s.highlight, reverse: false }, s, t, false, idPrefix));
       } else {
-        if (s.connect) out.push(stroke(segment(x-12,y,x+12,y), color(t,s.role), 2.35, s.dash));
-        out.push(symbolSvg(s, t, { index: i, x, y, radius: 4.2, highlight: false }));
+        const effectiveDash = cfg?.solidLines ? '' : s.dash;
+        if (s.connect) out.push(stroke(segment(x-12,y,x+12,y), seriesInk(t, s, i), cfg?.lineWidth ?? 2.0, effectiveDash));
+        out.push(symbolSvg(s, t, { index: i, x, y, radius: 4.0, highlight: false }));
       }
       i++;
     }

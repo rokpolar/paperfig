@@ -74,6 +74,7 @@ edges:
   - from: tok
     to: add1
     label: Residual
+    step: 1            # Optional circled execution step badge (① outlined on ieee/nature, solid on mono/neurips)
     style: dashed      # solid | dashed | dotted
     curve: curved      # orthogonal | curved | straight
     arrow: end         # end | both | none
@@ -146,8 +147,9 @@ widthMode: double-col
 panelLayout:
   columns: 2                 # 1..6 (defaults to min(panels.length, 3) or 2)
   gap: 20                    # Gap between panels in px (8..80)
-  labelStyle: lower-paren    # lower-paren (a) | upper-paren (A) | lower-bold a | upper-bold A | none
-  frame: subtle              # none | subtle | card
+  labelStyle: lower-paren    # Optional; defaults to lower-bold ("a") on nature, lower-paren ("(a)") elsewhere
+  labelPosition: top         # Optional: top | bottom (defaults to bottom on ieee per IEEEtran subfig)
+  frame: none                # Optional: none | subtle | card (defaults to none on all paper themes, subtle on README)
   alignHeights: true         # Equalize outer panel heights within each row
 
 panels:

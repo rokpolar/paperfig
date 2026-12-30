@@ -2,11 +2,12 @@ import {
   DiagramLayout,
   DiagramSpec,
   PanelFrameStyle,
+  PanelLabelPosition,
   PanelLabelStyle,
   PanelSpec,
 } from './schema';
 import { escapeXml, fmt, measureRichLine, renderRichLineSvg } from './math';
-import { ThemeDefinition } from './themes';
+import { getTheme, ThemeDefinition } from './themes';
 
 export interface PositionedPanel {
   index: number;
@@ -30,6 +31,7 @@ export interface ComputedPanelsLayout {
   columns: number;
   gap: number;
   labelStyle: PanelLabelStyle;
+  labelPosition: PanelLabelPosition;
   frame: PanelFrameStyle;
   alignHeights: boolean;
   captionY?: number;
@@ -90,16 +92,17 @@ export async function layoutPanels(
   layoutSingle: (subSpec: DiagramSpec) => Promise<DiagramLayout>
 ): Promise<DiagramLayout> {
   const panelSpecs = spec.panels ?? [];
+  const theme = getTheme(spec.theme);
   const cfg = spec.panelLayout ?? {
     gap: 22,
-    labelStyle: 'lower-paren' as const,
-    frame: 'subtle' as const,
     alignHeights: true,
   };
 
   const gap = cfg.gap ?? 22;
-  const labelStyle = cfg.labelStyle ?? 'lower-paren';
-  const frame = cfg.frame ?? 'subtle';
+  const labelStyle = cfg.labelStyle ?? theme.panelLabelStyle ?? 'lower-paren';
+  const labelPosition: PanelLabelPosition = cfg.labelPosition ?? theme.panelLabelPosition ?? 'top';
+  const frame: PanelFrameStyle =
+    cfg.frame ?? theme.panelFrame ?? (theme.category === 'paper' ? 'none' : 'subtle');
   const alignHeights = cfg.alignHeights ?? true;
   const columns = Math.min(
     Math.max(1, cfg.columns ?? (panelSpecs.length <= 3 ? panelSpecs.length : 2)),
@@ -268,7 +271,10 @@ export async function layoutPanels(
     const availW = pw - frameInset * 2;
     const availH = ph - item.headerH - frameInset;
     const contentX = Math.round(px + frameInset + Math.max(0, (availW - item.layout.width) / 2));
-    const contentY = Math.round(py + item.headerH + Math.max(0, (availH - item.layout.height) / 2));
+    const contentY =
+      labelPosition === 'bottom'
+        ? Math.round(py + frameInset + Math.max(0, (availH - item.layout.height) / 2))
+        : Math.round(py + item.headerH + Math.max(0, (availH - item.layout.height) / 2));
 
     return {
       index: item.index,
@@ -302,6 +308,7 @@ export async function layoutPanels(
       columns,
       gap,
       labelStyle,
+      labelPosition,
       frame,
       alignHeights,
       captionY,
@@ -318,60 +325,103 @@ export async function layoutPanels(
 export function renderPanelChromeSvg(
   panel: PositionedPanel,
   frame: PanelFrameStyle,
+  labelPosition: PanelLabelPosition,
   theme: ThemeDefinition,
   cleanForExport = true
 ): string {
   const parts: string[] = [];
   const { x, y, width, height, badge, spec } = panel;
-  const r = Math.max(6, theme.borderRadius);
+  const r = theme.borderRadius === 0 ? 0 : Math.max(4, theme.borderRadius);
 
   if (frame === 'card') {
     parts.push(
-      `<rect x="${fmt(x)}" y="${fmt(y)}" width="${fmt(width)}" height="${fmt(height)}" rx="${r}" ry="${r}" fill="${theme.surfaceFill}" stroke="${theme.surfaceBorder}" stroke-width="1.15"/>`
+      `<rect x="${fmt(x)}" y="${fmt(y)}" width="${fmt(width)}" height="${fmt(height)}" rx="${r}" ry="${r}" fill="${theme.surfaceFill}" stroke="${theme.surfaceBorder}" stroke-width="1.05"/>`
     );
   } else if (frame === 'subtle') {
     parts.push(
-      `<rect x="${fmt(x)}" y="${fmt(y)}" width="${fmt(width)}" height="${fmt(height)}" rx="${r}" ry="${r}" fill="${theme.surfaceFill}" fill-opacity="0.45" stroke="${theme.surfaceBorder}" stroke-opacity="0.8" stroke-width="1"/>`
+      `<rect x="${fmt(x)}" y="${fmt(y)}" width="${fmt(width)}" height="${fmt(height)}" rx="${r}" ry="${r}" fill="${theme.surfaceFill}" fill-opacity="0.45" stroke="${theme.surfaceBorder}" stroke-opacity="0.75" stroke-width="0.95"/>`
     );
   }
 
-  // Top-left panel label: bold "(a)" + optional title + optional subtitle
   if (badge || spec.title || spec.subtitle) {
-    let cursorX = x + 14;
-    const baselineCenterY = y + 18;
-    if (badge) {
-      const bm = measureRichLine(badge, 12.5, true);
-      parts.push(
-        renderRichLineSvg(badge, cursorX + bm.width / 2, baselineCenterY, {
-          fontSize: 12.5,
-          fontFamily: theme.fontFamily,
-          fontWeight: 700,
-          fill: theme.titleColor,
-        })
-      );
-      cursorX += bm.width + 8;
-    }
-    if (spec.title) {
-      const tm = measureRichLine(spec.title, 12.5, true);
-      parts.push(
-        renderRichLineSvg(spec.title, cursorX + tm.width / 2, baselineCenterY, {
-          fontSize: 12.5,
-          fontFamily: theme.fontFamily,
-          fontWeight: 600,
-          fill: theme.titleColor,
-        })
-      );
-    }
-    if (spec.subtitle) {
-      const sm = measureRichLine(spec.subtitle, 10.5, false);
-      parts.push(
-        renderRichLineSvg(spec.subtitle, x + 14 + sm.width / 2, baselineCenterY + 16, {
-          fontSize: 10.5,
-          fontFamily: theme.fontFamily,
-          fontWeight: 400,
-          fill: theme.subtitleColor,
-        })
-      );
+    if (labelPosition === 'bottom') {
+      // IEEE subfig convention: centered "(a) Panel Title" below the subfigure content
+      const bottomY = y + height - (spec.subtitle ? 26 : 14);
+      const bm = badge ? measureRichLine(badge, 12, true) : { width: 0, height: 0 };
+      const tm = spec.title ? measureRichLine(spec.title, 12, false) : { width: 0, height: 0 };
+      const gapW = badge && spec.title ? 6 : 0;
+      let cursorX = x + (width - (bm.width + gapW + tm.width)) / 2;
+      if (badge) {
+        parts.push(
+          renderRichLineSvg(badge, cursorX + bm.width / 2, bottomY, {
+            fontSize: 12,
+            fontFamily: theme.fontFamily,
+            fontWeight: 700,
+            fill: theme.titleColor,
+          })
+        );
+        cursorX += bm.width + gapW;
+      }
+      if (spec.title) {
+        parts.push(
+          renderRichLineSvg(spec.title, cursorX + tm.width / 2, bottomY, {
+            fontSize: 12,
+            fontFamily: theme.fontFamily,
+            fontWeight: 400,
+            fill: theme.titleColor,
+          })
+        );
+      }
+      if (spec.subtitle) {
+        parts.push(
+          renderRichLineSvg(spec.subtitle, x + width / 2, bottomY + 15, {
+            fontSize: 10.5,
+            fontFamily: theme.fontFamily,
+            fontWeight: 400,
+            fill: theme.subtitleColor,
+          })
+        );
+      }
+    } else {
+      // Top-left panel label: Nature bold lowercase "a" (no parens) or NeurIPS "(a)" + optional title
+      const leftPad = frame === 'none' ? 4 : 14;
+      let cursorX = x + leftPad;
+      const baselineCenterY = y + 16;
+      if (badge) {
+        const badgeSize = theme.id === 'nature' ? 13.5 : 12.5;
+        const bm = measureRichLine(badge, badgeSize, true);
+        parts.push(
+          renderRichLineSvg(badge, cursorX + bm.width / 2, baselineCenterY, {
+            fontSize: badgeSize,
+            fontFamily: theme.fontFamily,
+            fontWeight: 700,
+            fill: theme.titleColor,
+          })
+        );
+        cursorX += bm.width + 8;
+      }
+      if (spec.title) {
+        const tm = measureRichLine(spec.title, 12.5, true);
+        parts.push(
+          renderRichLineSvg(spec.title, cursorX + tm.width / 2, baselineCenterY, {
+            fontSize: 12.5,
+            fontFamily: theme.fontFamily,
+            fontWeight: 600,
+            fill: theme.titleColor,
+          })
+        );
+      }
+      if (spec.subtitle) {
+        const sm = measureRichLine(spec.subtitle, 10.5, false);
+        parts.push(
+          renderRichLineSvg(spec.subtitle, x + leftPad + sm.width / 2, baselineCenterY + 16, {
+            fontSize: 10.5,
+            fontFamily: theme.fontFamily,
+            fontWeight: 400,
+            fill: theme.subtitleColor,
+          })
+        );
+      }
     }
   }
 
