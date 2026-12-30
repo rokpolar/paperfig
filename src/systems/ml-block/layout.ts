@@ -2,6 +2,13 @@
  * Stack & column layout for ml-block. Nodes are ranked into shared rows, grouped into columns,
  * and wired with three deterministic route families (spine, left residual rail, right conditioning
  * bus). Any route that would cross a box falls back to an orthogonal A* router.
+ *
+ * Two idioms sit on top of that:
+ *  - Dual streams (`node.spanGroups`): the spanned columns form a cluster with shared ranks and width.
+ *    Spanning blocks get a row of their own across the cluster, and the outer columns mirror their
+ *    rails and buses outward so nothing has to pass through the center gap.
+ *  - Zoom callouts (`group.zoomFrom`): each zoomed group is arranged as an independent part, then
+ *    placed in a lane beside its source column.
  */
 import { measureRichLine } from '../../core/math';
 import type {
@@ -13,6 +20,8 @@ import { GEO, TYPE } from './tokens';
 
 export interface Box { x: number; y: number; width: number; height: number }
 export interface TextItem extends Box { text: string; fontSize: number; groupId: string }
+/** Projection cone from a source node (`from`: top, bottom) to a zoomed group (`to`: top, bottom). */
+export interface ZoomCone { source: string; group: string; side: 'left' | 'right'; from: [Pt, Pt]; to: [Pt, Pt] }
 export interface MlSystemData {
   [key: string]: unknown;
   titles: TextItem[];
@@ -22,6 +31,9 @@ export interface MlSystemData {
   title?: TextItem;
   caption: TextItem[];
   plotSvg?: string;
+  zoomCones: ZoomCone[];
+  /** Boxes of stream columns that a spanning block cuts into several pieces, keyed by group id. */
+  segments: Record<string, Box[]>;
 }
 
 type Pt = { x: number; y: number };
@@ -29,7 +41,21 @@ type Side = 'top' | 'bottom' | 'left' | 'right';
 type EdgeKind = 'plain' | 'residual' | 'cond';
 interface Plan { spec: EdgeSpec; index: number; kind: EdgeKind; unit: number; railX?: number; label?: string }
 interface Item { spec: NodeSpec; unit: number; rank: number; side: boolean; w: number; h: number; x: number }
-interface Unit { group?: GroupSpec; items: Item[]; extraLeft: number; extraRight: number; left: number; right: number; offset: number; busX: number }
+/** Sibling stream columns joined by spanning blocks. `wide` is the pseudo-unit holding full-row items. */
+interface Cluster { streams: GroupSpec[]; parent?: string; units: Unit[]; wide: Unit }
+interface Unit {
+  group?: GroupSpec; items: Item[]; left: number; right: number; offset: number; busX: number;
+  /** Half width of the widest main row. */
+  half: number;
+  /** Which side residual rails and the conditioning bus run on: -1 left, +1 right. */
+  resDir: number; condDir: number;
+  cluster?: Cluster;
+}
+/** A self-contained arrangement of nodes and groups, before routing. */
+interface Part {
+  nodes: PositionedNode[]; plans: Plan[]; groupMap: Map<string, PositionedGroup>; zones: string[];
+  titles: TextItem[]; repeats: TextItem[]; nestedLabels: TextItem[]; segments: Record<string, Box[]>;
+}
 
 const textWidth = (t: string, size: number, bold = false) =>
   Math.max(0, ...t.split('\n').map((l) => measureRichLine(l, size, bold).width));
@@ -55,31 +81,331 @@ function naturalSize(n: NodeSpec): { w: number; h: number } {
   }
   if (n.kind === 'ellipsis') return { w: Math.max(36, textW + 8), h: 22 };
   const taper = n.kind === 'trapezoid' || n.kind === 'trapezoid-up' ? GEO.trapezoidInset * 2 : 0;
-  return { w: Math.ceil(textW + 26 + taper), h: Math.ceil(Math.max(GEO.pillHeight, textH + 16)) };
+  const size = { w: Math.ceil(textW + 26 + taper), h: Math.ceil(Math.max(GEO.pillHeight, textH + 16)) };
+  // The front face is a little taller than a pill so it reads as a volume.
+  return n.kind === 'tensor-cube' ? { w: size.w + GEO.cubeDx, h: size.h + 8 + GEO.cubeDy } : size;
 }
 
 export function tokenCount(n: NodeSpec): number {
   return Math.min(64, n.tokens?.length || 4);
 }
 
-export async function layoutMlBlock(input: DiagramSpec): Promise<DiagramLayout> {
-  const { spec, audit } = normalizeSpec(input);
-  if (spec.panels?.length) throw new Error('ml-block lays out one panel at a time; compose panels outside the system.');
+const emptyUnit = (): Unit => ({ items: [], left: 0, right: 0, offset: 0, busX: 0, half: 0, resDir: -1, condDir: 1 });
+const wideKey = (k: number) => -1 - k;
+const CLUSTER_COND = /condition|timestep|adaln|pooled/i;
 
-  const data: MlSystemData = { titles: [], repeats: [], nestedLabels: [], zones: [], caption: [] };
-  const base: DiagramLayout = {
-    system: 'ml-block', systemData: data, styleAudit: audit, spec, width: 0, height: 0, offsetX: 0, offsetY: 0,
-    headerHeight: 0, nodes: [], groups: [], edges: [], nodeMap: new Map(), groupMap: new Map(),
-  };
-  if (spec.plot) {
-    const plot = layoutPlot(spec.plot);
-    const header = spec.title ? 26 : 0;
-    const width = Math.max(plot.width, spec.title ? textWidth(spec.title, TYPE.title, true) + 24 : 0);
-    if (spec.title) data.title = { text: spec.title, fontSize: TYPE.title, groupId: '', x: 0, y: 4, width, height: 20 };
-    data.plotSvg = `<g transform="translate(${Math.round((width - plot.width) / 2)}, ${header})">${plot.body}</g>`;
-    return { ...base, width, height: plot.height + header, headerHeight: header };
+function edgeLabel(e: EdgeSpec): string | undefined {
+  const step = e.step === undefined ? '' : `(${e.step})`;
+  return [step, e.label ?? ''].filter(Boolean).join(' ') || undefined;
+}
+
+/** Columns joined, directly or transitively, by `spanGroups` blocks; left-to-right order is group declaration order. */
+function findClusters(spec: DiagramSpec, used: GroupSpec[]): Cluster[] {
+  let sets: Array<Set<string>> = [];
+  for (const n of spec.nodes) {
+    if (!n.spanGroups) continue;
+    const ids = n.spanGroups;
+    const joined = sets.filter((s) => ids.some((id) => s.has(id)));
+    sets = [...sets.filter((s) => !joined.includes(s)), new Set([...joined.flatMap((s) => [...s]), ...ids])];
   }
+  return sets.map((set) => {
+    const streams = used.filter((g) => set.has(g.id));
+    const cluster: Cluster = { streams, parent: streams[0].parent, units: [], wide: emptyUnit() };
+    cluster.wide.cluster = cluster;
+    return cluster;
+  });
+}
 
+/** Column indices (first, last) a full-row item covers. */
+function coverage(c: Cluster, i: Item): [number, number] {
+  const ks = (i.spec.spanGroups ?? []).map((id) => c.streams.findIndex((g) => g.id === id)).filter((k) => k >= 0);
+  return ks.length ? [Math.min(...ks), Math.max(...ks)] : [0, c.streams.length - 1];
+}
+
+/**
+ * Decides which nodes outside the streams get a full row: spanning blocks, members of sibling groups,
+ * and anything wired to several streams or to another full-row node. The rest join their only stream.
+ */
+function assignClusterRows(spec: DiagramSpec, clusters: Cluster[], unitGroups: GroupSpec[], unitOf: Map<string, number>, chain: (id?: string) => string[]) {
+  const streamUnits = clusters.map((c) => c.streams.map((g) => unitGroups.indexOf(g)));
+  const isRootOf = (c: Cluster, n: NodeSpec) => {
+    const around = c.parent ? chain(c.parent) : [];
+    return around.length > 0 && chain(n.group).includes(around[around.length - 1]);
+  };
+  for (const n of spec.nodes) {
+    if (unitOf.has(n.id)) continue;
+    const spanned = clusters.findIndex((c) => n.spanGroups?.some((id) => c.streams.some((g) => g.id === id)));
+    if (spanned >= 0) unitOf.set(n.id, wideKey(spanned));
+    else if (n.group) {
+      const k = clusters.findIndex((c) => isRootOf(c, n) && !chain(c.parent).includes(n.group!));
+      if (k >= 0) unitOf.set(n.id, wideKey(k));
+    }
+  }
+  for (let changed = true; changed; ) {
+    changed = false;
+    for (const n of spec.nodes) {
+      if (unitOf.has(n.id)) continue;
+      const near = spec.edges.flatMap((e) => (e.from === n.id ? [e.to] : e.to === n.id ? [e.from] : [])).filter((id) => unitOf.has(id)).map((id) => unitOf.get(id)!);
+      if (!near.length) continue;
+      const shared = streamUnits.findIndex((us, k) => near.includes(wideKey(k)) || new Set(near.filter((u) => us.includes(u))).size > 1);
+      unitOf.set(n.id, shared >= 0 ? wideKey(shared) : near[0]);
+      changed = true;
+    }
+  }
+  for (const n of spec.nodes) {
+    const k = unitOf.has(n.id) ? -1 : clusters.findIndex((c) => isRootOf(c, n));
+    if (k >= 0) unitOf.set(n.id, wideKey(k));
+  }
+}
+
+/** Gives every full-row item a rank that no covered column uses. */
+function separateWideRows(c: Cluster, intra: EdgeSpec[], items: Map<string, Item>, order: NodeSpec[], busSources: Set<Item>, inBlock: (i: Item) => boolean) {
+  const all = [...c.units, c.wide].flatMap((u) => u.items);
+  const wired = intra.filter((e) => all.includes(items.get(e.from)!));
+  const covers = (w: Item, i: Item) => {
+    const [lo, hi] = coverage(c, w);
+    const [a, b] = c.wide.items.includes(i) ? coverage(c, i) : [c.units.findIndex((u) => u.items.includes(i)), c.units.findIndex((u) => u.items.includes(i))];
+    return a <= hi && lo <= b;
+  };
+  if (!wired.length) {
+    // No wiring at all: stack in declaration order, spanning rows closing off the layers before them.
+    const placed: Item[] = [];
+    for (const n of order) {
+      const i = items.get(n.id)!;
+      if (!all.includes(i)) continue;
+      const wide = c.wide.items.includes(i);
+      const below = placed.filter((p) => (wide ? covers(i, p) : c.wide.items.includes(p) ? covers(p, i) : p.unit === i.unit));
+      i.rank = Math.max(-1, ...below.map((p) => p.rank)) + 1;
+      placed.push(i);
+    }
+    return;
+  }
+  // Each stream's own inputs and outputs outside the block clear it entirely, even when stream depths differ.
+  const outer = (dir: 'from' | 'to') => {
+    const found = new Set<Item>();
+    const back = dir === 'from' ? 'to' : 'from';
+    const candidates = c.units.flatMap((u) => u.items).filter((i) => !i.side && !inBlock(i));
+    for (let changed = true; changed; ) {
+      changed = false;
+      for (const i of candidates) {
+        if (found.has(i) || !wired.some((e) => e[dir] === i.spec.id)) continue;
+        if (wired.some((e) => e[back] === i.spec.id && !found.has(items.get(e[dir])!) && !c.wide.items.includes(items.get(e[dir])!))) continue;
+        found.add(i);
+        changed = true;
+      }
+    }
+    return found;
+  };
+  const inside = all.filter((i) => !i.side && (i.spec.spanGroups || inBlock(i)));
+  const inputs = outer('from');
+  const outputs = [...outer('to')].filter((i) => !inputs.has(i));
+  if (inputs.size) {
+    const last = Math.max(...[...inputs].map((i) => i.rank));
+    const lift = Math.max(0, last + 1 - Math.min(...inside.map((i) => i.rank)));
+    for (const i of all) if (!inputs.has(i)) i.rank += lift;
+    // Slide each input chain up against the block so both streams start on one row.
+    for (const u of c.units) {
+      const own = u.items.filter((i) => inputs.has(i));
+      const slack = last - Math.max(...own.map((i) => i.rank));
+      own.forEach((i) => (i.rank += slack));
+      const lane = u.items.filter((i) => i.side && inBlock(i));
+      const raise = Math.max(0, last + 1 - Math.min(...lane.map((i) => i.rank)));
+      lane.forEach((i) => (i.rank += raise));
+    }
+  }
+  if (outputs.length) {
+    const lift = Math.max(0, Math.max(...inside.map((i) => i.rank)) + 1 - Math.min(...outputs.map((i) => i.rank)));
+    outputs.forEach((i) => (i.rank += lift));
+  }
+  // Shared inputs that would interrupt the block go below it, shared outputs above it.
+  const bottom = new Set(c.wide.items.filter((i) => busSources.has(i)));
+  for (let changed = true; changed; ) {
+    changed = false;
+    for (const i of c.wide.items) {
+      if (bottom.has(i) || i.spec.spanGroups || (c.parent && inBlock(i))) continue;
+      if (wired.some((e) => e.to === i.spec.id && !bottom.has(items.get(e.from)!))) continue;
+      bottom.add(i);
+      changed = true;
+    }
+  }
+  // Bottom to top: shared inputs outside the block, stream inputs, shared inputs inside the block, everything else.
+  const shared = (within: boolean) => [...bottom].filter((i) => Boolean(c.parent && inBlock(i)) === within);
+  const rest = all.filter((i) => !bottom.has(i) && !inputs.has(i));
+  let floor = 0;
+  for (const layer of [shared(false), [...inputs], shared(true)]) {
+    const levels = [...new Set(layer.map((i) => i.rank))].sort((m, n) => m - n);
+    layer.forEach((i) => (i.rank = floor + levels.indexOf(i.rank)));
+    floor += levels.length;
+  }
+  const lowest = Math.min(...rest.map((i) => i.rank));
+  rest.forEach((i) => (i.rank += floor - lowest));
+  const top = c.wide.items.filter((i) => !bottom.has(i) && !i.spec.spanGroups && !(c.parent && inBlock(i))).sort((m, n) => m.rank - n.rank);
+  if (top.length) {
+    const ceiling = Math.max(...all.filter((i) => !top.includes(i)).map((i) => i.rank));
+    const shift = Math.max(0, ceiling + 1 - top[0].rank);
+    top.forEach((i) => (i.rank += shift));
+  }
+  for (const done = new Set<Item>(); done.size < c.wide.items.length; ) {
+    const w = c.wide.items.filter((i) => !done.has(i)).sort((m, n) => m.rank - n.rank)[0];
+    done.add(w);
+    if (!all.some((i) => i !== w && i.rank === w.rank && covers(w, i))) continue;
+    const at = w.rank;
+    // Already placed rows at this rank cover other columns, so they stay.
+    for (const i of all) if (i !== w && i.rank >= at && !(done.has(i) && i.rank === at)) i.rank++;
+  }
+}
+
+/** Every box a part occupies, including text and rails. */
+function partBoxes(p: Part): Box[] {
+  return [
+    ...p.nodes, ...p.groupMap.values(), ...Object.values(p.segments).flat(), ...p.titles, ...p.repeats, ...p.nestedLabels,
+    ...p.plans.flatMap((q) => (q.railX === undefined ? [] : [{ x: q.railX, y: p.nodes[0].y, width: 0, height: 0 }])),
+  ];
+}
+
+function movePart(p: Part, dx: number, dy: number, only: (x: number) => boolean = () => true) {
+  // A group's nominal box may be one of its segments, so move each box object once.
+  for (const b of new Set<Box>([...p.nodes, ...p.groupMap.values(), ...Object.values(p.segments).flat(), ...p.titles, ...p.repeats, ...p.nestedLabels])) {
+    if (!only(b.x)) continue;
+    b.x += dx;
+    b.y += dy;
+  }
+  for (const q of p.plans) if (q.railX !== undefined && only(q.railX)) q.railX += dx;
+}
+
+const bounds = (boxes: Box[]) => ({
+  x0: Math.min(...boxes.map((b) => b.x)), x1: Math.max(...boxes.map((b) => b.x + b.width)),
+  y0: Math.min(...boxes.map((b) => b.y)), y1: Math.max(...boxes.map((b) => b.y + b.height)),
+});
+
+/** Arranges the main diagram and every zoomed group separately, then places the callouts in lanes beside their sources. */
+function compose(spec: DiagramSpec): Part {
+  const index = new Map(spec.edges.map((e, i) => [e, i]));
+  const edgeIndex = (e: EdgeSpec) => index.get(e)!;
+  const zooms = spec.groups.filter((g) => g.zoomFrom && spec.nodes.some((n) => n.group));
+  if (!zooms.length) return arrange(spec, edgeIndex);
+
+  const groups = new Map(spec.groups.map((g) => [g.id, g]));
+  const zoomOf = (id?: string): string => {
+    for (let g = id ? groups.get(id) : undefined; g; g = g.parent ? groups.get(g.parent) : undefined) if (g.zoomFrom) return g.id;
+    return '';
+  };
+  // Ungrouped nodes follow whatever they are wired to; zoom sources never join their own callout.
+  const sources = new Set(zooms.map((g) => g.zoomFrom!));
+  const home = new Map<string, string>();
+  for (const n of spec.nodes) if (n.group || sources.has(n.id)) home.set(n.id, zoomOf(n.group));
+  for (let changed = true; changed; ) {
+    changed = false;
+    for (const e of spec.edges) {
+      for (const [a, b] of [[e.from, e.to], [e.to, e.from]]) {
+        if (home.has(a) || !home.has(b) || !spec.nodes.some((n) => n.id === a)) continue;
+        home.set(a, home.get(b)!);
+        changed = true;
+      }
+    }
+  }
+  const partOf = (id: string) => (groups.has(id) && !spec.nodes.some((n) => n.id === id) ? zoomOf(id) : home.get(id) ?? '');
+  const slice = (key: string) => arrange({
+    ...spec,
+    nodes: spec.nodes.filter((n) => partOf(n.id) === key),
+    groups: spec.groups.filter((g) => zoomOf(g.id) === key),
+    edges: spec.edges.filter((e) => partOf(e.from) === key && partOf(e.to) === key),
+  }, edgeIndex);
+
+  const whole = slice('');
+  let pending = zooms.filter((z) => [...home.values()].includes(z.id)).map((group) => ({ group, part: slice(group.id) }));
+  while (pending.length) {
+    const nodeAt = (id: string) => whole.nodes.find((n) => n.spec.id === id);
+    // A multiplier sits 10px left of its group; stretch it so both count as one column.
+    const all = partBoxes(whole).map((b) => (whole.repeats.includes(b as TextItem) ? { ...b, width: b.width + 11 } : b));
+    /** Horizontal extent of the source's column: everything that overlaps it, transitively. */
+    const column = (id: string) => {
+      const n = nodeAt(id)!;
+      let [lo, hi] = [n.x, n.x + n.width];
+      for (let grown = true; grown; ) {
+        grown = false;
+        for (const b of all) {
+          if (b.x >= hi || b.x + b.width <= lo || (b.x >= lo && b.x + b.width <= hi)) continue;
+          [lo, hi] = [Math.min(lo, b.x), Math.max(hi, b.x + b.width)];
+          grown = true;
+        }
+      }
+      return [lo, hi] as const;
+    };
+    const ready = pending.filter((z) => nodeAt(z.group.zoomFrom!));
+    const [lo, hi] = column(ready[0].group.zoomFrom!);
+    const lane = ready.filter((z) => column(z.group.zoomFrom!)[0] === lo).map((z) => {
+      const box = z.part.groupMap.get(z.group.id)!;
+      return { ...z, box, ext: bounds(partBoxes(z.part)), at: cy(nodeAt(z.group.zoomFrom!)!), y: 0 };
+    }).sort((m, n) => m.at - n.at);
+    pending = pending.filter((z) => !lane.some((l) => l.group === z.group));
+
+    // Right of the source column, pushing later columns aside. If wires run there, use a free left side instead.
+    const inColumn = (id: string) => {
+      const b = nodeAt(id) ?? whole.groupMap.get(id);
+      return Boolean(b && b.x >= lo && b.x < hi);
+    };
+    const later = all.filter((b) => b.x >= hi);
+    const links = [...spec.edges.map((e) => [e.from, e.to]), ...zooms.map((g) => [g.zoomFrom!, g.id])];
+    const crossed = links.some(([a, b]) => [a, b].every((id) => nodeAt(id) ?? whole.groupMap.get(id)) && inColumn(a) !== inColumn(b));
+    const left = later.length > 0 && crossed && !all.some((b) => b.x + b.width <= lo);
+    const overhang = Math.max(...lane.map((z) => (left ? z.ext.x1 - z.box.x - z.box.width : z.box.x - z.ext.x0)));
+    const clearance = Math.max(GEO.zoomGap, overhang + 24);
+    const reach = Math.max(...lane.map((z) => z.ext.x1 - z.box.x));
+    if (!left && later.length) {
+      const push = hi + clearance + reach + GEO.columnGap + 16 - Math.min(...later.map((b) => b.x));
+      if (push > 0) movePart(whole, push, 0, (x) => x >= hi);
+    }
+
+    // Center each callout on its source, stack without overlap, and stay level with the source column.
+    let next = -Infinity;
+    for (const z of lane) {
+      z.y = Math.max(z.at - (cy(z.box) - z.ext.y0), next);
+      next = z.y + z.ext.y1 - z.ext.y0 + GEO.zoomStackGap;
+    }
+    const drift = lane.reduce((sum, z) => sum + z.at - (cy(z.box) - z.ext.y0) - z.y, 0) / lane.length;
+    const height = next - GEO.zoomStackGap - lane[0].y;
+    const span = bounds(all.filter((b) => b.x >= lo && b.x + b.width <= hi && b.height > 0));
+    const slack = [span.y0, span.y1 - height].sort((m, n) => m - n);
+    const lift = Math.min(slack[1], Math.max(slack[0], lane[0].y + drift)) - lane[0].y;
+    for (const z of lane) {
+      const x = left ? lo - clearance - z.box.width : hi + clearance;
+      movePart(z.part, x - z.box.x, z.y + lift - z.ext.y0);
+      whole.nodes.push(...z.part.nodes);
+      whole.plans.push(...z.part.plans);
+      z.part.groupMap.forEach((g, id) => whole.groupMap.set(id, g));
+      for (const key of ['zones', 'titles', 'repeats', 'nestedLabels'] as const) (whole[key] as unknown[]).push(...z.part[key]);
+      Object.assign(whole.segments, z.part.segments);
+    }
+  }
+  for (const e of spec.edges) {
+    if (partOf(e.from) !== partOf(e.to)) whole.plans.push({ spec: e, index: edgeIndex(e), kind: 'plain', unit: -1, label: edgeLabel(e) });
+  }
+  whole.plans.sort((m, n) => m.index - n.index);
+  const order = new Map(spec.nodes.map((n, i) => [n.id, i]));
+  whole.nodes.sort((m, n) => order.get(m.spec.id)! - order.get(n.spec.id)!);
+  return whole;
+}
+
+function zoomCone(source: PositionedNode, group: PositionedGroup): ZoomCone {
+  const right = cx(group) >= cx(source);
+  const cube = source.spec.kind === 'tensor-cube';
+  const circle = isOp(source.spec);
+  const near = right ? source.x + source.width : source.x;
+  const x = right ? group.x : group.x + group.width;
+  return {
+    source: source.spec.id, group: group.spec.id, side: right ? 'right' : 'left',
+    from: [
+      { x: circle ? cx(source) : near, y: source.y + (cube && !right ? GEO.cubeDy : 0) },
+      { x: circle ? cx(source) : cube && right ? near - GEO.cubeDx : near, y: source.y + source.height },
+    ],
+    to: [{ x, y: group.y }, { x, y: group.y + group.height }],
+  };
+}
+
+/** Sections 1-7: ranks, columns, rails, rows and boxes of one self-contained set of nodes, in local coordinates. */
+function arrange(spec: DiagramSpec, edgeIndex: (e: EdgeSpec) => number): Part {
+  const part: Part = { nodes: [], plans: [], groupMap: new Map(), zones: [], titles: [], repeats: [], nestedLabels: [], segments: {} };
   const groups = new Map(spec.groups.map((g) => [g.id, g]));
   const chain = (id?: string): string[] => {
     const out: string[] = [];
@@ -89,10 +415,17 @@ export async function layoutMlBlock(input: DiagramSpec): Promise<DiagramLayout> 
   const inGroup = (n: NodeSpec, gid: string) => chain(n.group).includes(gid);
   const members = (gid: string) => spec.nodes.filter((n) => inGroup(n, gid));
   const depthOf = (gid: string) => chain(gid).length - 1;
+  const inChain = (gid: string, ancestor: string) => chain(gid).includes(ancestor);
   const used = spec.groups.filter((g) => members(g.id).length > 0);
 
   // ---------- 1. Columns ----------
-  let unitGroups: GroupSpec[] = used.filter((g) => !g.parent);
+  const clusters = findClusters(spec, used);
+  const clusterOf = (gid: string) => clusters.find((c) => c.streams.some((g) => g.id === gid));
+  let unitGroups: GroupSpec[] = [];
+  for (const root of used.filter((g) => !g.parent)) {
+    const own = clusters.filter((c) => c.streams.some((g) => chain(g.id).includes(root.id)));
+    for (const g of own.length ? own.flatMap((c) => c.streams) : [root]) if (!unitGroups.includes(g)) unitGroups.push(g);
+  }
   if (unitGroups.length === 1) {
     const kids = used.filter((g) => g.parent === unitGroups[0].id);
     const direct = spec.nodes.some((n) => n.group === unitGroups[0].id);
@@ -109,6 +442,7 @@ export async function layoutMlBlock(input: DiagramSpec): Promise<DiagramLayout> 
     const i = multi ? unitGroups.findIndex((g) => inGroup(n, g.id)) : 0;
     if (i >= 0) unitOf.set(n.id, i);
   }
+  if (clusters.length) assignClusterRows(spec, clusters, unitGroups, unitOf, chain);
   for (let changed = true; changed; ) {
     changed = false;
     for (const e of spec.edges) {
@@ -124,8 +458,18 @@ export async function layoutMlBlock(input: DiagramSpec): Promise<DiagramLayout> 
   loose.forEach((n) => unitOf.set(n.id, unitGroups.length));
   const units: Unit[] = Array.from({ length: unitGroups.length + (loose.length || !unitGroups.length ? 1 : 0) }, (_, i) => ({
     group: multi || unitGroups.length === 1 ? unitGroups[i] : undefined,
-    items: [], extraLeft: 0, extraRight: 0, left: 0, right: 0, offset: 0, busX: 0,
+    ...emptyUnit(), cluster: multi && unitGroups[i] ? clusterOf(unitGroups[i].id) : undefined,
   }));
+  clusters.forEach((c, k) => {
+    c.units = units.filter((u) => u.cluster === c);
+    c.units[0].condDir = -1;
+    c.units[c.units.length - 1].resDir = 1;
+    for (const [id, u] of unitOf) if (u === wideKey(k)) unitOf.set(id, units.length);
+    units.push(c.wide);
+  });
+  const isWide = (i: Item) => units[i.unit].cluster?.wide === units[i.unit];
+  /** Items in one cluster are ranked together; elsewhere every unit is its own scope. */
+  const scope = (i: Item) => units[i.unit].cluster ?? units[i.unit];
   const items = new Map<string, Item>();
   for (const n of spec.nodes) {
     const item: Item = { spec: n, unit: unitOf.get(n.id)!, rank: 0, side: false, x: 0, ...naturalSize(n) };
@@ -136,19 +480,21 @@ export async function layoutMlBlock(input: DiagramSpec): Promise<DiagramLayout> 
   // ---------- 2. Side (conditioning) lanes and ranks ----------
   const condRail = (e: EdgeSpec) => e.rail === 'cond' || e.rail === 'right';
   const resRail = (e: EdgeSpec) => e.rail === 'residual' || e.rail === 'left';
-  const intra = spec.edges.filter((e) => items.has(e.from) && items.has(e.to) && items.get(e.from)!.unit === items.get(e.to)!.unit && e.from !== e.to);
+  const intra = spec.edges.filter((e) => items.has(e.from) && items.has(e.to) && scope(items.get(e.from)!) === scope(items.get(e.to)!) && e.from !== e.to);
   for (const item of items.values()) {
     const out = intra.filter((e) => e.from === item.spec.id);
-    if (!out.length) continue;
+    if (!out.length || isWide(item)) continue;
     const explicit = out.every(condRail);
-    const named = /condition|timestep|adaln|context|prompt|\bmlp\b/i.test(item.spec.label)
+    // In dual streams "context" and "MLP" name main-path layers, not conditioning.
+    const names = units[item.unit].cluster ? CLUSTER_COND : /condition|timestep|adaln|context|prompt|\bmlp\b/i;
+    const named = names.test(item.spec.label)
       && new Set(out.map((e) => e.to)).size >= 2 && !out.some(resRail);
     if (explicit || named) item.side = true;
   }
   for (let changed = true; changed; ) {
     changed = false;
     for (const item of items.values()) {
-      if (item.side) continue;
+      if (item.side || isWide(item)) continue;
       const out = intra.filter((e) => e.from === item.spec.id);
       const hasIn = intra.some((e) => e.to === item.spec.id);
       if (out.length && !hasIn && out.every((e) => items.get(e.to)!.side)) {
@@ -157,9 +503,26 @@ export async function layoutMlBlock(input: DiagramSpec): Promise<DiagramLayout> 
       }
     }
   }
-  for (const u of units) if (u.items.length && u.items.every((i) => i.side)) u.items.forEach((i) => (i.side = false));
+  for (const u of units) if (u.items.length && u !== u.cluster?.wide && u.items.every((i) => i.side)) u.items.forEach((i) => (i.side = false));
 
-  const rankEdges = intra.filter((e) => !e.recycle && !(items.get(e.from)!.side && !items.get(e.to)!.side));
+  // Full-row items that only feed the conditioning buses sit below every other layer of the cluster.
+  const busSources = new Set<Item>();
+  for (let changed = true; changed; ) {
+    changed = false;
+    for (const item of items.values()) {
+      if (!isWide(item) || item.spec.spanGroups || busSources.has(item)) continue;
+      const out = intra.filter((e) => e.from === item.spec.id);
+      const feeds = (e: EdgeSpec) => busSources.has(items.get(e.to)!);
+      const taps = out.filter((e) => !feeds(e));
+      const named = CLUSTER_COND.test(item.spec.label) && new Set(taps.map((e) => e.to)).size >= 2;
+      if (!out.length || !taps.every((e) => !isWide(items.get(e.to)!) && (condRail(e) || (named && !resRail(e))))) continue;
+      busSources.add(item);
+      changed = true;
+    }
+  }
+  const aside = (id: string) => items.get(id)!.side || busSources.has(items.get(id)!);
+
+  const rankEdges = intra.filter((e) => !e.recycle && !(aside(e.from) && !aside(e.to)));
   const forward: EdgeSpec[] = [];
   const state = new Map<string, number>();
   const visit = (id: string) => {
@@ -200,30 +563,38 @@ export async function layoutMlBlock(input: DiagramSpec): Promise<DiagramLayout> 
     if (linear) branch.forEach((i) => (i.rank += slack));
   }
   // A column without any wiring stacks in declaration order.
-  for (const u of units) if (!intra.some((e) => items.get(e.from)!.unit === units.indexOf(u))) u.items.forEach((it, i) => (it.rank = i));
+  for (const u of units) if (!u.cluster && !intra.some((e) => items.get(e.from)!.unit === units.indexOf(u))) u.items.forEach((it, i) => (it.rank = i));
+  for (const c of clusters) separateWideRows(c, intra, items, spec.nodes, busSources, (i) => (c.parent ? [c.parent] : c.streams.map((g) => g.id)).some((g) => inGroup(i.spec, g)));
   // Outsiders that share rows with a group are pushed to the side lane so the group box cannot swallow them.
   for (const g of used) {
     const inside = members(g.id).map((n) => items.get(n.id)!);
     const lo = Math.min(...inside.map((i) => i.rank));
     const hi = Math.max(...inside.map((i) => i.rank));
-    for (const it of units[inside[0].unit].items) {
-      if (!inGroup(it.spec, g.id) && it.rank >= lo && it.rank <= hi) it.side = true;
+    const cluster = units[inside[0].unit].cluster;
+    for (const it of cluster ? [...new Set(inside.map((i) => i.unit))].flatMap((k) => units[k].items) : units[inside[0].unit].items) {
+      if (!isWide(it) && !inGroup(it.spec, g.id) && it.rank >= lo && it.rank <= hi) it.side = true;
     }
   }
 
   // ---------- 3. Edge classification ----------
-  const plans: Plan[] = spec.edges.map((e, index) => {
+  // Stream rows are aligned with their neighbours, so a rank gap there may simply be empty space.
+  const skipsLayer = (a: Item, b: Item) => {
+    const c = units[a.unit].cluster;
+    const k = c?.units.indexOf(units[a.unit]) ?? -1;
+    return !c || [...units[a.unit].items, ...c.wide.items.filter((i) => coverage(c, i)[0] <= k && k <= coverage(c, i)[1])]
+      .some((i) => !i.side && !busSources.has(i) && i.rank > a.rank && i.rank < b.rank);
+  };
+  const plans: Plan[] = spec.edges.map((e) => {
     const a = items.get(e.from);
     const b = items.get(e.to);
     let kind: EdgeKind = 'plain';
-    const same = a && b && a.unit === b.unit && a !== b;
+    const same = a && b && a.unit === b.unit && a !== b && !isWide(a);
+    const bus = a && b && busSources.has(a) && !isWide(b);
     if (same) {
       if (condRail(e) || (a.side && !b.side)) kind = 'cond';
-      else if (resRail(e) || (!a.side && !b.side && b.rank - a.rank >= 2)) kind = 'residual';
-    }
-    const step = e.step === undefined ? '' : `(${e.step})`;
-    const label = [step, e.label ?? ''].filter(Boolean).join(' ') || undefined;
-    return { spec: e, index, kind, unit: a?.unit ?? 0, label };
+      else if (resRail(e) || (!a.side && !b.side && b.rank - a.rank >= 2 && skipsLayer(a, b))) kind = 'residual';
+    } else if (bus) kind = 'cond';
+    return { spec: e, index: edgeIndex(e), kind, unit: (bus ? b.unit : a?.unit) ?? 0, label: edgeLabel(e) };
   });
 
   // A single stack with layers outside the zone gets an inside header instead of a caption below.
@@ -235,9 +606,14 @@ export async function layoutMlBlock(input: DiagramSpec): Promise<DiagramLayout> 
   const nestedKey = (n: NodeSpec, u: Unit) => chain(n.group).filter((g) => g !== u.group?.id).join('/');
   const rowGap = (a: Item, b: Item, u: Unit) => (nestedKey(a.spec, u) === nestedKey(b.spec, u) ? GEO.rowGapX : GEO.groupGapX);
 
+  const lockOf = (us: Unit[]) => Math.max(GEO.minPillWidth, ...us.flatMap((u) => u.items).filter((i) => !i.side && isFlexible(i.spec)).map((i) => i.w));
+  // Streams share one width, wide enough for every full-row label to fit across the columns it covers.
+  const clusterLock = new Map(clusters.map((c) => [c, Math.max(lockOf(c.units), ...c.wide.items.map((i) => {
+    const [from, to] = coverage(c, i);
+    return Math.ceil((i.w - GEO.streamGap * (to - from)) / (to - from + 1));
+  }))]));
   units.forEach((u) => {
-    const main = u.items.filter((i) => !i.side && isFlexible(i.spec));
-    const lock = Math.max(GEO.minPillWidth, ...main.map((i) => i.w));
+    const lock = u.cluster && u !== u.cluster.wide ? clusterLock.get(u.cluster)! : lockOf([u]);
     const sideLock = Math.max(96, ...u.items.filter((i) => i.side && isFlexible(i.spec)).map((i) => i.w));
     for (const i of u.items) if (i.side && isFlexible(i.spec)) i.w = sideLock;
     const branched = new Set(u.items.filter((i) => !i.side && rowsOf(u, i.rank, false).length > 1));
@@ -264,7 +640,7 @@ export async function layoutMlBlock(input: DiagramSpec): Promise<DiagramLayout> 
       if (row.length !== 1 || forward.some((e) => e.to === row[0].spec.id)) continue;
       const out = forward.filter((e) => e.from === row[0].spec.id);
       const next = out.length === 1 ? items.get(out[0].to)! : undefined;
-      if (!next || !(branched.has(next) || next.x + next.w / 2 !== 0)) continue;
+      if (!next || next.unit !== row[0].unit || !(branched.has(next) || next.x + next.w / 2 !== 0)) continue;
       if (isFlexible(row[0].spec) && branched.has(next)) row[0].w = Math.max(cell, next.w);
       row[0].x = next.x + (next.w - row[0].w) / 2;
     }
@@ -273,7 +649,13 @@ export async function layoutMlBlock(input: DiagramSpec): Promise<DiagramLayout> 
     Math.max(0, ...u.items.filter((i) => !i.side && i.rank >= lo && i.rank <= hi).map((i) => Math.max(-i.x, i.x + i.w)));
 
   // ---------- 5. Rails and buses ----------
+  const pads = (ids: string[]) => ids.reduce((sum, g) => sum + (depthOf(g) ? GEO.nestedPad : GEO.zonePad), 0);
   units.forEach((u, ui) => {
+    const c = u.cluster;
+    if (c && u === c.wide) return;
+    /** Groups outside the stream column belong to the whole cluster, not to this unit. */
+    const own = (g: string) => !c || chain(g).includes(u.group!.id);
+    const mainHalf = (u.half = halfAt(u, 0, rankCount));
     const res = plans.filter((p) => p.unit === ui && p.kind === 'residual').map((p) => {
       const a = items.get(p.spec.from)!.rank;
       const b = items.get(p.spec.to)!.rank;
@@ -283,21 +665,27 @@ export async function layoutMlBlock(input: DiagramSpec): Promise<DiagramLayout> 
     res.forEach((cur, k) => {
       const busy = new Set(res.slice(0, k).filter((o) => o.lo < cur.hi && cur.lo < o.hi).map((o) => o.track));
       while (busy.has(cur.track)) cur.track++;
-      cur.p.railX = -halfAt(u, cur.lo, cur.hi) - GEO.railOffset - cur.track * GEO.railStep;
+      cur.p.railX = u.resDir * ((c ? mainHalf : halfAt(u, cur.lo, cur.hi)) + GEO.railOffset + cur.track * GEO.railStep);
     });
 
-    const mainHalf = halfAt(u, 0, rankCount);
+    // Mirrored buses run outside the residual rails, which then get crossed by the conditioning taps.
+    const railHalf = u.resDir === u.condDir ? Math.max(mainHalf, ...res.map((r) => Math.abs(r.p.railX!))) : mainHalf;
     const conds = plans.filter((p) => p.unit === ui && p.kind === 'cond');
     const sides = u.items.filter((i) => i.side);
     const labelW = Math.max(0, ...conds.map((p) => (p.label ? textWidth(p.label, TYPE.edge) : 0)));
     const sideW = Math.max(0, ...sides.map((i) => i.w));
-    const outsider = u.group && sides.some((i) => !inGroup(i.spec, u.group!.id)) ? GEO.zonePad + 8 : 0;
-    u.busX = mainHalf + Math.max(36, labelW + 22, sideW / 2 + 16 + outsider);
+    let outsider = u.group && sides.some((i) => !inGroup(i.spec, u.group!.id)) ? GEO.zonePad + 8 : 0;
+    if (c) {
+      const feeders = [...sides, ...conds.map((p) => items.get(p.spec.from)!).filter(isWide)];
+      outsider = Math.max(0, ...feeders.map((i) => pads(chain(u.group!.id).filter((g) => !inGroup(i.spec, g)))));
+      if (outsider) outsider += 8;
+    }
+    u.busX = u.condDir * (railHalf + Math.max(c ? 24 + outsider : 36, labelW + 22, sideW ? sideW / 2 + Math.max(16 + outsider, c && labelW ? labelW + 14 : 0) : 0));
     for (let r = 0; r < rankCount; r++) {
       let x = u.busX - sideW / 2;
       for (const i of rowsOf(u, r, true)) {
         i.x = x + (sideW - i.w) / 2;
-        x += sideW + GEO.rowGapX;
+        x += u.condDir * (sideW + GEO.rowGapX);
       }
     }
     conds.forEach((p) => (p.railX = u.busX));
@@ -309,14 +697,19 @@ export async function layoutMlBlock(input: DiagramSpec): Promise<DiagramLayout> 
       left = Math.min(left, p.railX);
       right = Math.max(right, p.railX);
     }
-    for (const i of sides) right = Math.max(right, i.x + i.w);
+    for (const i of sides) {
+      left = Math.min(left, i.x);
+      right = Math.max(right, i.x + i.w);
+    }
 
-    const inUnit = used.filter((g) => u.items.some((i) => inGroup(i.spec, g.id)));
-    const depthPad = Math.max(0, ...u.items.map((i) => chain(i.spec.group).reduce((s, g) => s + (depthOf(g) ? GEO.nestedPad : GEO.zonePad), 0)));
+    const inUnit = used.filter((g) => own(g.id) && u.items.some((i) => inGroup(i.spec, g.id)));
+    const depthPad = Math.max(0, ...u.items.map((i) => pads(chain(i.spec.group).filter(own))));
     left -= depthPad;
     right += depthPad;
     for (const g of inUnit) {
-      if (headed(g)) left = Math.min(left, -textWidth(g.label, TYPE.group, true) - 18);
+      const w = textWidth(g.label, TYPE.group, true) + 18;
+      if (headed(g) && u.resDir < 0) left = Math.min(left, -w);
+      else if (headed(g)) right = Math.max(right, w);
     }
     const repeatW = inUnit.filter((g) => g.repeat).reduce((s, g) => s + textWidth(g.repeat!, TYPE.repeat) + 14, 0);
     left -= repeatW;
@@ -326,12 +719,57 @@ export async function layoutMlBlock(input: DiagramSpec): Promise<DiagramLayout> 
     u.right = Math.max(right, mid + titleW / 2);
   });
 
-  const crossUnit = plans.some((p) => items.get(p.spec.from)?.unit !== items.get(p.spec.to)?.unit);
-  let cursor = 0;
-  for (const u of units) {
-    u.offset = cursor - u.left;
-    cursor += u.right - u.left + GEO.columnGap + (crossUnit ? 16 : 0);
+  // The boxes, header and multiplier around a cluster widen its outermost columns only.
+  for (const c of clusters) {
+    const around = c.parent ? chain(c.parent) : [];
+    const [first, last] = [c.units[0], c.units[c.units.length - 1]];
+    first.left -= pads(around);
+    last.right += pads(around);
+    for (const id of around) {
+      const g = groups.get(id)!;
+      if (headed(g)) first.left = Math.min(first.left, -textWidth(g.label, TYPE.group, true) - 18);
+      if (g.repeat) first.left -= textWidth(g.repeat, TYPE.repeat) + 14;
+    }
   }
+
+  const scopeAt = (id: string) => (items.has(id) ? scope(items.get(id)!) : undefined);
+  const crossUnit = plans.some((p) => scopeAt(p.spec.from) !== scopeAt(p.spec.to));
+  let cursor = 0;
+  units.forEach((u, ui) => {
+    const c = u.cluster;
+    if (c && u === c.wide) return;
+    u.offset = cursor - u.left;
+    const prev = c && c.units[0] !== u ? units[ui - 1] : undefined;
+    if (prev) u.offset = Math.max(prev.offset + prev.half + GEO.streamGap + u.half, prev.offset + prev.right + GEO.streamBoxGap - u.left);
+    cursor = u.offset + u.right + GEO.columnGap + (crossUnit ? 16 : 0);
+    if (!c || c.units[c.units.length - 1] !== u) return;
+    for (const i of c.wide.items) {
+      const [from, to] = coverage(c, i).map((k) => c.units[k]);
+      const [x0, x1] = [from.offset - from.half, to.offset + to.half];
+      if (i.spec.spanGroups) i.w = x1 - x0;
+      i.x = (x0 + x1 - i.w) / 2;
+    }
+  });
+
+  // Rank intervals of a group inside a cluster, split at the spanning rows that cover its column.
+  // Streams covered by the same rows share intervals, so their boxes line up.
+  const piecesOf = (c: Cluster, g: GroupSpec): Array<[number, number]> => {
+    const cutsOf = (s: GroupSpec) => {
+      const k = c.streams.indexOf(s);
+      return c.wide.items.filter((i) => coverage(c, i)[0] <= k && k <= coverage(c, i)[1]).map((i) => i.rank);
+    };
+    const stream = c.streams.find((s) => chain(g.id).includes(s.id))!;
+    const cuts = cutsOf(stream);
+    const peers = g === stream ? c.streams.filter((s) => cutsOf(s).join() === cuts.join()) : [g];
+    const within = c.units.flatMap((u) => u.items);
+    const ranks = within.filter((i) => peers.some((s) => inGroup(i.spec, s.id))).map((i) => i.rank).sort((m, n) => m - n);
+    const out: Array<[number, number]> = [];
+    ranks.forEach((r, k) => {
+      if (!k || cuts.some((q) => ranks[k - 1] < q && q < r)) out.push([r, r]);
+      else out[out.length - 1][1] = r;
+    });
+    return out.filter(([lo, hi]) => within.some((i) => inGroup(i.spec, g.id) && i.rank >= lo && i.rank <= hi));
+  };
 
   // ---------- 6. Dual-cadence rows ----------
   const tb = spec.direction === 'TB';
@@ -346,15 +784,27 @@ export async function layoutMlBlock(input: DiagramSpec): Promise<DiagramLayout> 
       if (!a || !b) continue;
       const touches = Math.min(a.rank, b.rank) === r;
       if (p.kind === 'residual' && a.rank === r) gap = Math.max(gap, GEO.gapOp);
-      if (p.kind === 'plain' && touches && Math.abs(a.x + a.w / 2 - b.x - b.w / 2) > 1) gap = Math.max(gap, GEO.gapBranch);
+      const straight = a.spec.spanGroups || b.spec.spanGroups; // these attach at the stream's own center
+      const shift = isWide(a) || isWide(b) ? units[a.unit].offset - units[b.unit].offset : 0;
+      if (p.kind === 'plain' && touches && !straight && Math.abs(a.x + a.w / 2 - b.x - b.w / 2 + shift) > 1) gap = Math.max(gap, GEO.gapBranch);
       if (p.kind === 'plain' && touches && p.label) gap = Math.max(gap, 30);
     }
     let boundary = 0;
     for (const u of units) {
       let need = 0;
       for (const g of used) {
-        const ranks = u.items.filter((i) => inGroup(i.spec, g.id)).map((i) => i.rank);
+        const c = u.cluster;
+        const around = c && !c.streams.some((s) => chain(g.id).includes(s.id));
+        const ranks = (around ? [...c.units, c.wide].flatMap((v) => v.items) : u.items).filter((i) => inGroup(i.spec, g.id)).map((i) => i.rank);
         if (!ranks.length) continue;
+        if (c && !around) {
+          // A spanning row cuts the column box, so every piece needs its own padding.
+          const cut = piecesOf(c, g);
+          const pad = depthOf(g.id) ? GEO.nestedPad : GEO.zonePad;
+          for (const [lo, hi] of cut) need += (hi === r ? pad : 0) + (lo === r + 1 ? pad : 0);
+          if (headed(g) && cut[cut.length - 1][1] === r) need += GEO.nestedLabel;
+          continue;
+        }
         const nested = depthOf(g.id) > 0;
         const pad = nested ? GEO.nestedPad : GEO.zonePad;
         const labelAt = Math.max(...ranks) === r; // header sits at the output end
@@ -379,15 +829,18 @@ export async function layoutMlBlock(input: DiagramSpec): Promise<DiagramLayout> 
     return { spec: n, x: units[i.unit].offset + i.x, y: rowY[i.rank] + (rowH[i.rank] - i.h) / 2, width: i.w, height: i.h, isManual: false };
   });
   const nodeMap = new Map(nodes.map((n) => [n.spec.id, n]));
+  part.nodes = nodes;
+  part.plans = plans;
   for (const p of plans) if (p.railX !== undefined) p.railX += units[p.unit].offset;
 
   // ---------- 7. Group boxes, multipliers, captions ----------
-  const groupMap = new Map<string, PositionedGroup>();
+  const groupMap = part.groupMap;
   const repeatBox = new Map<string, TextItem>();
+  const boxesOf = (id: string): Box[] => part.segments[id] ?? [groupMap.get(id)!];
   for (const g of [...used].sort((a, b) => depthOf(b.id) - depthOf(a.id))) {
     const boxes: Box[] = [
       ...nodes.filter((n) => n.spec.group === g.id),
-      ...used.filter((c) => c.parent === g.id).flatMap((c) => [groupMap.get(c.id)!, ...(repeatBox.has(c.id) ? [repeatBox.get(c.id)!] : [])]),
+      ...used.filter((c) => c.parent === g.id).flatMap((c) => [...boxesOf(c.id), ...(repeatBox.has(c.id) ? [repeatBox.get(c.id)!] : [])]),
     ];
     const xs = boxes.flatMap((b) => [b.x, b.x + b.width]);
     for (const p of plans) {
@@ -402,8 +855,11 @@ export async function layoutMlBlock(input: DiagramSpec): Promise<DiagramLayout> 
       const b = nodeMap.get(p.spec.to);
       if (p.kind !== 'residual' || p.railX === undefined || !a || !b || inGroup(a.spec, g.id) || !inGroup(b.spec, g.id)) continue;
       xs.push(p.railX);
-      if (b.y < a.y) branchFloor = Math.max(branchFloor, a.y - 6);
-      else branchCeil = Math.min(branchCeil, a.y + a.height + 6);
+      // Around a cluster the neighbouring stream's input may be taller, so clear the whole row.
+      const from = items.get(p.spec.from)!;
+      const [top, bottom] = units[from.unit].cluster ? [rowY[from.rank], rowY[from.rank] + rowH[from.rank]] : [a.y, a.y + a.height];
+      if (b.y < a.y) branchFloor = Math.max(branchFloor, top - 6);
+      else branchCeil = Math.min(branchCeil, bottom + 6);
     }
     const nested = depthOf(g.id) > 0;
     const pad = nested ? GEO.nestedPad : GEO.zonePad;
@@ -411,26 +867,69 @@ export async function layoutMlBlock(input: DiagramSpec): Promise<DiagramLayout> 
     const x1 = Math.max(...xs) + pad;
     let y0 = Math.min(branchCeil, Math.min(...boxes.map((b) => b.y)) - pad);
     let y1 = Math.max(branchFloor, Math.max(...boxes.map((b) => b.y + b.height)) + pad);
+    const owner = clusters.find((c) => c.streams.some((s) => chain(g.id).includes(s.id)));
+    if (owner) {
+      const u = owner.units.find((v) => chain(g.id).includes(v.group!.id))!;
+      const w = headed(g) ? textWidth(g.label, TYPE.group, true) : 0;
+      let right = x1;
+      if (w && u.resDir < 0) x0 = Math.min(x0, u.offset - w - 18);
+      else if (w) right = Math.max(x1, u.offset + w + 18);
+      const cut = piecesOf(owner, g);
+      const peers = owner.streams.includes(g) ? owner.streams : [g];
+      const pieces = cut.map(([lo, hi], k): Box => {
+        const [top, bottom] = [Math.min(rowY[lo], rowY[hi]), Math.max(rowY[lo] + rowH[lo], rowY[hi] + rowH[hi])];
+        const content = [
+          ...nodes.filter((n) => n.y + n.height > top && n.y < bottom && peers.some((s) => inGroup(n.spec, s.id))),
+          ...used.filter((s) => s.parent && peers.some((q) => q.id !== s.id && inChain(s.id, q.id)) && groupMap.has(s.id))
+            .flatMap((s) => boxesOf(s.id)).filter((q) => q.y + q.height > top && q.y < bottom),
+        ];
+        let from = Math.min(...content.map((q) => q.y)) - pad;
+        let to = Math.max(...content.map((q) => q.y + q.height)) + pad;
+        if (w && k === cut.length - 1) {
+          if (tb) to += GEO.nestedLabel;
+          else from -= GEO.nestedLabel;
+          part.nestedLabels.push({
+            text: g.label, fontSize: TYPE.group, groupId: g.id,
+            x: u.resDir < 0 ? x0 + 8 : right - 8 - w, y: tb ? to - 19 : from + 4, width: w, height: 15,
+          });
+        }
+        return { x: x0, y: from, width: right - x0, height: to - from };
+      });
+      // The group's nominal box is its largest piece; the renderer and the parent box use all of them.
+      const main = pieces.reduce((m, q) => (q.height > m.height ? q : m));
+      if (pieces.length > 1) part.segments[g.id] = pieces;
+      groupMap.set(g.id, { spec: g, ...main, depth: depthOf(g.id) });
+      if (g.repeat) {
+        const rw = textWidth(g.repeat, TYPE.repeat);
+        const item = { text: g.repeat, fontSize: TYPE.repeat, groupId: g.id, x: x0 - rw - 10, y: main.y + main.height / 2 - 13, width: rw, height: 26 };
+        repeatBox.set(g.id, item);
+        part.repeats.push(item);
+      }
+      continue;
+    }
     if (headed(g)) {
       if (tb) y1 += GEO.nestedLabel;
       else y0 -= GEO.nestedLabel;
-      const u = units[items.get(members(g.id)[0].id)!.unit];
+      const home = units[items.get(members(g.id)[0].id)!.unit];
+      const u = home.cluster?.units[0] ?? home;
       const w = textWidth(g.label, TYPE.group, true);
       x0 = Math.min(x0, u.offset - w - 18);
-      data.nestedLabels.push({ text: g.label, fontSize: TYPE.group, groupId: g.id, x: x0 + 8, y: tb ? y1 - 19 : y0 + 4, width: w, height: 15 });
+      part.nestedLabels.push({ text: g.label, fontSize: TYPE.group, groupId: g.id, x: x0 + 8, y: tb ? y1 - 19 : y0 + 4, width: w, height: 15 });
     }
     groupMap.set(g.id, { spec: g, x: x0, y: y0, width: x1 - x0, height: y1 - y0, depth: depthOf(g.id) });
     if (g.repeat) {
       const w = textWidth(g.repeat, TYPE.repeat);
       const item = { text: g.repeat, fontSize: TYPE.repeat, groupId: g.id, x: x0 - w - 10, y: (y0 + y1) / 2 - 13, width: w, height: 26 };
       repeatBox.set(g.id, item);
-      data.repeats.push(item);
+      part.repeats.push(item);
     }
   }
   const zones = used.filter((g) => depthOf(g.id) === 0);
-  data.zones = unitGroups.map((g) => g.id);
+  // Nested streams keep the nested tint so they stay visible on their parent's zone.
+  part.zones = unitGroups.filter((g) => !g.parent || !clusterOf(g.id)).map((g) => g.id);
   if (multi && !loose.length && spec.nodes.every((n) => n.group)) {
-    const boxes = unitGroups.map((g) => groupMap.get(g.id)!);
+    const roots = zones.filter((z) => clusters.some((c) => c.parent && inChain(c.parent, z.id)));
+    const boxes = [...unitGroups.filter((g) => !clusterOf(g.id)), ...roots].map((g) => groupMap.get(g.id)!);
     const top = Math.min(...boxes.map((b) => b.y));
     const bottom = Math.max(...boxes.map((b) => b.y + b.height));
     for (const b of boxes) {
@@ -438,15 +937,40 @@ export async function layoutMlBlock(input: DiagramSpec): Promise<DiagramLayout> 
       b.height = bottom - top;
     }
   }
-  const contentBottom = Math.max(...nodes.map((n) => n.y + n.height), ...[...groupMap.values()].map((g) => g.y + g.height));
+  const contentBottom = Math.max(...nodes.map((n) => n.y + n.height), ...used.flatMap((g) => boxesOf(g.id)).map((g) => g.y + g.height));
   const titled = [...unitGroups, ...zones.filter((z) => !unitGroups.includes(z))];
   for (const g of titled) {
     if (!g.label || headed(g)) continue;
     const box = groupMap.get(g.id)!;
     const w = textWidth(g.label, TYPE.column);
-    const wrapper = !unitGroups.includes(g);
-    data.titles.push({ text: g.label, fontSize: TYPE.column, groupId: g.id, x: box.x + box.width / 2 - w / 2, y: contentBottom + (wrapper ? 30 : 9), width: w, height: 19 });
+    const wrapper = !unitGroups.includes(g) && !clusters.some((c) => c.parent && inChain(c.parent, g.id));
+    part.titles.push({ text: g.label, fontSize: TYPE.column, groupId: g.id, x: box.x + box.width / 2 - w / 2, y: contentBottom + (wrapper ? 30 : 9), width: w, height: 19 });
   }
+  return part;
+}
+
+export async function layoutMlBlock(input: DiagramSpec): Promise<DiagramLayout> {
+  const { spec, audit } = normalizeSpec(input);
+  if (spec.panels?.length) throw new Error('ml-block lays out one panel at a time; compose panels outside the system.');
+
+  const data: MlSystemData = { titles: [], repeats: [], nestedLabels: [], zones: [], caption: [], zoomCones: [], segments: {} };
+  const base: DiagramLayout = {
+    system: 'ml-block', systemData: data, styleAudit: audit, spec, width: 0, height: 0, offsetX: 0, offsetY: 0,
+    headerHeight: 0, nodes: [], groups: [], edges: [], nodeMap: new Map(), groupMap: new Map(),
+  };
+  if (spec.plot) {
+    const plot = layoutPlot(spec.plot);
+    const header = spec.title ? 26 : 0;
+    const width = Math.max(plot.width, spec.title ? textWidth(spec.title, TYPE.title, true) + 24 : 0);
+    if (spec.title) data.title = { text: spec.title, fontSize: TYPE.title, groupId: '', x: 0, y: 4, width, height: 20 };
+    data.plotSvg = `<g transform="translate(${Math.round((width - plot.width) / 2)}, ${header})">${plot.body}</g>`;
+    return { ...base, width, height: plot.height + header, headerHeight: header };
+  }
+
+  const { nodes, plans, groupMap, ...placed } = compose(spec);
+  Object.assign(data, placed);
+  const nodeMap = new Map(nodes.map((n) => [n.spec.id, n]));
+  const tb = spec.direction === 'TB';
 
   // ---------- 8. Routing ----------
   const fixed: Box[] = [...data.titles, ...data.repeats, ...data.nestedLabels];
@@ -468,17 +992,20 @@ export async function layoutMlBlock(input: DiagramSpec): Promise<DiagramLayout> 
 
   // ---------- 9. Edge labels ----------
   const taken: Box[] = [...nodes, ...fixed];
+  const spanned = new Set(nodes.flatMap((n) => n.spec.spanGroups ?? []));
   for (const edge of edges) {
     if (!edge.spec.label) continue;
     const m = measureRichLine(edge.spec.label, TYPE.edge);
     const tap = plans[edge.index]?.kind === 'cond';
-    edge.labelBox = placeLabel(edge.points, m.width + 4, m.height, tap, taken, edges);
+    const target = nodeMap.get(edge.spec.to);
+    const column = tap && target?.spec.group && spanned.has(target.spec.group) ? groupMap.get(target.spec.group) : undefined;
+    edge.labelBox = placeLabel(column ? outsideColumn(edge.points, column, m.width + 8, edges.filter((e) => e !== edge)) : edge.points, m.width + 4, m.height, tap, taken, edges);
     taken.push(edge.labelBox);
   }
 
   // ---------- 10. Normalize to canvas coordinates ----------
   const all: Box[] = [
-    ...nodes, ...groupMap.values(), ...fixed, ...edges.flatMap((e) => (e.labelBox ? [e.labelBox] : [])),
+    ...nodes, ...groupMap.values(), ...Object.values(data.segments).flat(), ...fixed, ...edges.flatMap((e) => (e.labelBox ? [e.labelBox] : [])),
     ...edges.flatMap((e) => e.points.map((pt) => ({ x: pt.x, y: pt.y, width: 0, height: 0 }))),
   ];
   const pad = spec.padding;
@@ -492,11 +1019,15 @@ export async function layoutMlBlock(input: DiagramSpec): Promise<DiagramLayout> 
   const captionLines = spec.caption ? wrap(spec.caption, width - pad * 2, TYPE.caption) : [];
   const dx = pad - minX + (width - pad * 2 - contentW) / 2;
   const dy = pad + header - minY;
-  for (const b of [...nodes, ...groupMap.values(), ...fixed, ...edges.flatMap((e) => (e.labelBox ? [e.labelBox] : []))]) {
+  for (const b of [...nodes, ...groupMap.values(), ...Object.values(data.segments).flat(), ...fixed, ...edges.flatMap((e) => (e.labelBox ? [e.labelBox] : []))]) {
     b.x += dx;
     b.y += dy;
   }
   for (const e of edges) e.points = e.points.map((pt) => ({ x: pt.x + dx, y: pt.y + dy }));
+  for (const g of groupMap.values()) {
+    const source = g.spec.zoomFrom ? nodeMap.get(g.spec.zoomFrom) : undefined;
+    if (source) data.zoomCones.push(zoomCone(source, g));
+  }
   if (spec.title) data.title = { text: spec.title, fontSize: TYPE.title, groupId: '', x: 0, y: pad - 4, width, height: 20 };
   const captionTop = pad + header + contentH + 10;
   data.caption = captionLines.map((text, i) => ({ text, fontSize: TYPE.caption, groupId: '', x: 0, y: captionTop + i * 15, width, height: 15 }));
@@ -522,7 +1053,15 @@ const cx = (b: Box) => b.x + b.width / 2;
 const cy = (b: Box) => b.y + b.height / 2;
 const isTrapezoid = (b: PositionedNode | PositionedGroup) => 'isManual' in b && (b.spec.kind === 'trapezoid' || b.spec.kind === 'trapezoid-up');
 
-function anchor(b: PositionedNode | PositionedGroup, side: Side): Pt {
+const isSpan = (b: PositionedNode | PositionedGroup) => 'isManual' in b && Boolean(b.spec.spanGroups);
+
+/** Port on a side. Spanning blocks take top/bottom ports at the center of the other endpoint's column. */
+function anchor(b: PositionedNode | PositionedGroup, side: Side, other?: PositionedNode | PositionedGroup): Pt {
+  if (other && isSpan(b) && (side === 'top' || side === 'bottom')) {
+    // Two spanning blocks meet in the middle of their shared width.
+    const x = isSpan(other) ? (Math.max(b.x, other.x) + Math.min(b.x + b.width, other.x + other.width)) / 2 : cx(other);
+    if (x > b.x + 12 && x < b.x + b.width - 12) return { x, y: side === 'top' ? b.y : b.y + b.height };
+  }
   const inset = isTrapezoid(b) ? GEO.trapezoidInset / 2 : 0;
   if (side === 'left') return { x: b.x + inset, y: cy(b) };
   if (side === 'right') return { x: b.x + b.width - inset, y: cy(b) };
@@ -535,29 +1074,32 @@ function deterministicRoute(p: Plan, a: PositionedNode | PositionedGroup, b: Pos
   const exit: Side = up ? 'top' : 'bottom';
   const entry: Side = up ? 'bottom' : 'top';
   if (p.kind === 'residual' && p.railX !== undefined) {
-    const t = anchor(b, 'left');
+    const side: Side = p.railX < cx(b) ? 'left' : 'right';
+    const t = anchor(b, side);
     const forwardFlow = tb ? !up : up;
-    if (!forwardFlow) return [anchor(a, 'left'), { x: p.railX, y: cy(a) }, { x: p.railX, y: t.y }, t];
+    if (!forwardFlow) return [anchor(a, side), { x: p.railX, y: cy(a) }, { x: p.railX, y: t.y }, t];
     const s = anchor(a, exit);
     const branch = s.y + (up ? -14 : 14);
     return [s, { x: s.x, y: branch }, { x: p.railX, y: branch }, { x: p.railX, y: t.y }, t];
   }
   if (p.kind === 'cond' && p.railX !== undefined) {
-    const t = anchor(b, 'right');
-    if (Math.abs(cy(a) - t.y) < 1) return [anchor(a, 'left'), t];
+    const side: Side = p.railX > cx(b) ? 'right' : 'left';
+    const t = anchor(b, side);
+    if (Math.abs(cy(a) - t.y) < 1) return [anchor(a, side === 'right' ? 'left' : 'right'), t];
     if (Math.abs(cx(a) - p.railX) < a.width / 2) {
       const s = { x: p.railX, y: anchor(a, exit).y };
       return [s, { x: p.railX, y: t.y }, t];
     }
-    return [anchor(a, 'right'), { x: p.railX, y: cy(a) }, { x: p.railX, y: t.y }, t];
+    return [anchor(a, side), { x: p.railX, y: cy(a) }, { x: p.railX, y: t.y }, t];
   }
   if (Math.abs(cy(a) - cy(b)) < 1) {
     return cx(b) > cx(a) ? [anchor(a, 'right'), anchor(b, 'left')] : [anchor(a, 'left'), anchor(b, 'right')];
   }
-  const s = anchor(a, exit);
-  const t = anchor(b, entry);
+  const s = anchor(a, exit, b);
+  const t = anchor(b, entry, a);
   const boxy = (n: PositionedNode | PositionedGroup) => !('isManual' in n) || n.spec.kind === undefined || n.spec.kind === 'default';
-  if (boxy(b) && Math.abs(s.x - cx(b)) < b.width / 2 - 12) t.x = s.x;
+  if (isSpan(a) || isSpan(b)) { /* ports are already on the stream center */ }
+  else if (boxy(b) && Math.abs(s.x - cx(b)) < b.width / 2 - 12) t.x = s.x;
   else if (boxy(a) && Math.abs(t.x - cx(a)) < a.width / 2 - 12) s.x = t.x;
   if (Math.abs(s.x - t.x) < 1) return [s, t];
   // Branch off close to the source and merge close to the target.
@@ -598,8 +1140,8 @@ function astar(a: PositionedNode | PositionedGroup, b: PositionedNode | Position
     y: p.y + (s === 'top' ? -STUB : s === 'bottom' ? STUB : 0),
   });
   const obstacles = [...others, a, b];
-  const starts = sides.map((s) => ({ port: anchor(a, s), at: stub(anchor(a, s), s) }));
-  const ends = sides.map((s) => ({ port: anchor(b, s), at: stub(anchor(b, s), s) }));
+  const starts = sides.map((s) => ({ port: anchor(a, s, b), at: stub(anchor(a, s, b), s) }));
+  const ends = sides.map((s) => ({ port: anchor(b, s, a), at: stub(anchor(b, s, a), s) }));
   const uniq = (v: number[]) => [...new Set(v.map((n) => Math.round(n * 100) / 100))].sort((m, n) => m - n);
   const ports = [...starts, ...ends].map((s) => s.at);
   const xsRaw = [...ports.map((p) => p.x), ...obstacles.flatMap((o) => [o.x - 8, o.x + o.width + 8])];
@@ -697,6 +1239,28 @@ function sideOf(b: Box, p: Pt): Side {
     ['left', Math.abs(p.x - b.x)], ['right', Math.abs(p.x - b.x - b.width)],
   ];
   return d.sort((m, n) => m[1] - n[1])[0][0];
+}
+
+/**
+ * Narrows the last run of a conditioning tap to one clear stretch for its label: before the stream box if
+ * that is long enough, otherwise the longest stretch between crossing wires.
+ */
+function outsideColumn(pts: Pt[], column: Box, need: number, others: PositionedEdge[]): Pt[] {
+  const [p, q] = pts.slice(-2);
+  if (Math.abs(p.y - q.y) > 0.01) return pts;
+  const dir = Math.sign(q.x - p.x);
+  const border = dir > 0 ? column.x : column.x + column.width;
+  const crossings = others.flatMap((e) => e.points.slice(1).flatMap((n, i) => {
+    const m = e.points[i];
+    return Math.abs(m.x - n.x) < 0.01 && Math.min(m.y, n.y) < p.y && Math.max(m.y, n.y) > p.y ? [m.x] : [];
+  }));
+  const run = (cuts: number[]) => {
+    const xs = [p.x, ...cuts.filter((x) => (x - p.x) * dir > 1 && (q.x - x) * dir > 1), q.x].sort((m, n) => (m - n) * dir);
+    return xs.slice(1).map((x, i) => ({ from: xs[i], to: x, len: Math.abs(x - xs[i]) }));
+  };
+  const outside = run([border, ...crossings]).find((g) => g.len >= need && (border - g.to) * dir >= -0.01);
+  const best = outside ?? run(crossings).reduce((m, g) => (g.len > m.len ? g : m));
+  return [{ x: best.from, y: p.y }, { x: best.to, y: p.y }];
 }
 
 function placeLabel(pts: Pt[], w: number, h: number, tap: boolean, taken: Box[], edges: PositionedEdge[]): Box {

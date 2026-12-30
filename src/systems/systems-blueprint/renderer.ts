@@ -9,6 +9,7 @@ import type {
 import type { SystemRenderOptions } from '../types';
 import type {
   BlueprintNodeMetric,
+  BlueprintPoolOverlay,
   BlueprintStepBadge,
   BlueprintSystemData,
   BlueprintWireLegendLayout,
@@ -165,6 +166,30 @@ function renderWireLegendStrip(
         fontWeight: 400,
         fill: SYS_INK_PRIMARY,
         align: 'left',
+      })
+    );
+  }
+  return `<g>${parts.join('')}</g>`;
+}
+
+function renderPoolOverlay(pool: BlueprintPoolOverlay): string {
+  const parts: string[] = [];
+  // Crisp sharp-cornered dash-dot cross-node pool frame (Mooncake FAST'25 Fig. 1)
+  parts.push(
+    `<rect x="${fmt(pool.x)}" y="${fmt(pool.y)}" width="${fmt(pool.width)}" height="${fmt(pool.height)}" fill="none" stroke="${pool.color}" stroke-width="1.8" stroke-dasharray="8 3 2 3"/>`
+  );
+  const pill = pool.labelPill;
+  if (pill.width > 0 && pill.height > 0 && pill.text) {
+    parts.push(
+      `<rect x="${fmt(pill.x)}" y="${fmt(pill.y)}" width="${fmt(pill.width)}" height="${fmt(pill.height)}" fill="#FFFFFF" stroke="${pool.color}" stroke-width="0.85"/>`
+    );
+    parts.push(
+      renderRichLineSvg(pill.text, pill.x + pill.width / 2, pill.y + pill.height / 2, {
+        fontSize: 9.2,
+        fontFamily: SYS_SANS_FONT,
+        fontWeight: 700,
+        fill: pool.color,
+        align: 'center',
       })
     );
   }
@@ -849,6 +874,11 @@ export function renderSystemsBlueprintBody(
   const metrics = sysData?.nodeMetrics ?? {};
   for (const node of layout.nodes) {
     parts.push(renderLeafNode(node, metrics[node.spec.id]));
+  }
+
+  // 6.5. Cross-Node Dash-Dot Pool Slicing Frames (Mooncake FAST'25 Fig. 1)
+  for (const pool of sysData?.poolOverlays ?? []) {
+    parts.push(renderPoolOverlay(pool));
   }
 
   // 7. Strict 90° Orthogonal Bus Wires + White-Backed Labels + Circled Step Badges

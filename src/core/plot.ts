@@ -69,7 +69,8 @@ export interface ComputedPlotLayout {
 }
 
 const dash = (style: EdgeStyle) => ({ solid: '', dashed: '7 4', dotted: '1 4' })[style];
-function normalize(p: PlotSpec): Series[] {
+type CorePlotSpec = Extract<PlotSpec, { kind: 'bar' | 'grouped-bar' | 'line' | 'scatter' }>;
+function normalize(p: CorePlotSpec): Series[] {
   const defaults = (i: number, name: string, role?: SemanticRole, highlight = false): Series => ({
     name, role: role ?? roles[i % roles.length], highlight,
     marker: 'none', dash: '', connect: false, points: [],
@@ -140,7 +141,7 @@ function numericScale(values: number[], domain: [number, number] | undefined, lo
   return { position, ticks };
 }
 
-function scales(p: PlotSpec, series: Series[], bars: boolean) {
+function scales(p: CorePlotSpec, series: Series[], bars: boolean) {
   const points = series.flatMap(s => s.points);
   const categories = p.kind === 'bar' ? p.bars.map(b => b.label) :
     p.kind === 'grouped-bar' ? p.categories :
@@ -191,7 +192,13 @@ function label(kind: LabelKind, m: Metrics, cx: number, cy: number, ink: Ink = '
 }
 
 export function layoutPlot(spec: DiagramSpec): DiagramLayout {
-  const p = spec.plot!;
+  const rawPlot = spec.plot!;
+  if (rawPlot.kind === 'timeline' || rawPlot.kind === 'heatmap') {
+    throw new Error(
+      `Plot kind "${rawPlot.kind}" requires an explicit design system (use "system: systems-blueprint" for timeline or "system: nature-editorial" for heatmap).`
+    );
+  }
+  const p: CorePlotSpec = rawPlot;
   const bars = p.kind === 'bar' || p.kind === 'grouped-bar';
   const horizontal = p.kind === 'bar' && p.orientation === 'horizontal';
   const series = normalize(p);

@@ -1,8 +1,8 @@
 import { escapeXml, fmt, measureRichLine, renderRichLineSvg } from '../../core/math';
 import type { DiagramLayout, PositionedEdge, PositionedGroup, PositionedNode } from '../../core/schema';
 import type { SystemRenderOptions } from '../types';
-import { tokenCount, type MlSystemData, type TextItem } from './layout';
-import { FONT, GEO, INK, NESTED_FILL, ROLE_FILL, TEXT, TYPE, ZONE_FILL, safeColor } from './tokens';
+import { tokenCount, type Box, type MlSystemData, type TextItem, type ZoomCone } from './layout';
+import { FONT, GEO, INK, NESTED_FILL, ROLE_FILL, TEXT, TYPE, ZONE_FILL, ZOOM, safeColor } from './tokens';
 
 function idBase(opts: SystemRenderOptions): string {
   const raw = (opts.idPrefix ?? '').replace(/[^A-Za-z0-9_-]/g, '');
@@ -74,6 +74,7 @@ function nodeSvg(n: PositionedNode): string {
     const top = n.y + Math.ceil(count / cols) * step - GEO.cellGap + 5;
     return cells + (textLines(n).length ? stack(textLines(n), mx, (top + n.y + n.height) / 2, color) : '');
   }
+  if (spec.kind === 'tensor-cube') return cubeSvg(n, fill, color, outline, Boolean(frozen));
   let shape: string;
   if (spec.kind === 'trapezoid' || spec.kind === 'trapezoid-up') {
     const t = GEO.trapezoidInset;
@@ -85,7 +86,38 @@ function nodeSvg(n: PositionedNode): string {
   return shape + stack(textLines(n), mx, n.y + n.height / 2, color);
 }
 
-function groupSvg(g: PositionedGroup, isZone: boolean): string {
+/** Isometric feature volume. The node box holds the front face plus its top/right extrusion. */
+function cubeSvg(n: PositionedNode, fill: string, color: string, outline: string | undefined, dashed: boolean): string {
+  const [dx, dy] = [GEO.cubeDx, GEO.cubeDy];
+  const [x, y, w, h] = [n.x, n.y + dy, n.width - dx, n.height - dy];
+  const top = `M ${fmt(x)} ${fmt(y)} L ${fmt(x + dx)} ${fmt(y - dy)} H ${fmt(x + w + dx)} L ${fmt(x + w)} ${fmt(y)} Z`;
+  const side = `M ${fmt(x + w)} ${fmt(y)} L ${fmt(x + w + dx)} ${fmt(y - dy)} V ${fmt(y + h - dy)} L ${fmt(x + w)} ${fmt(y + h)} Z`;
+  const front = `M ${fmt(x)} ${fmt(y)} H ${fmt(x + w)} V ${fmt(y + h)} H ${fmt(x)} Z`;
+  // Shade with translucent overlays so any literal color works, named ones included.
+  const face = (d: string, shade = '') => `<path d="${d}" fill="${fill}" stroke="none"/>${fill === 'none' ? '' : shade}`;
+  const seams = `<path d="${top} ${side} ${front}" fill="none" stroke="${outline ?? '#4B5563'}" stroke-width="0.9" stroke-linejoin="round"${dashed ? ' stroke-dasharray="4 3"' : ''}/>`;
+  return face(top, `<path d="${top}" fill="#FFFFFF" fill-opacity="0.5" stroke="none"/>`)
+    + face(side, `<path d="${side}" fill="#111827" fill-opacity="0.16" stroke="none"/>`)
+    + face(front) + seams + stack(textLines(n), x + w / 2, y + h / 2, color);
+}
+
+function coneSvg(c: ZoomCone): string {
+  const [[a, b], [d, e]] = [c.from, c.to];
+  const ray = (p: { x: number; y: number }, q: { x: number; y: number }) =>
+    `<path d="M ${fmt(p.x)} ${fmt(p.y)} L ${fmt(q.x)} ${fmt(q.y)}" fill="none" stroke="${ZOOM.ink}" stroke-width="1.1" stroke-dasharray="4 3"/>`;
+  return `<path d="M ${fmt(a.x)} ${fmt(a.y)} L ${fmt(d.x)} ${fmt(d.y)} L ${fmt(e.x)} ${fmt(e.y)} L ${fmt(b.x)} ${fmt(b.y)} Z" fill="${ZOOM.cone}" fill-opacity="${ZOOM.coneOpacity}" stroke="none"/>${ray(a, d)}${ray(b, e)}`;
+}
+
+/** `pieces` are the parts of a stream column that a spanning block cuts apart. */
+function groupSvg(g: PositionedGroup, isZone: boolean, pieces: Box[] = [g]): string {
+  return pieces.map((b) => groupBoxSvg({ ...g, x: b.x, y: b.y, width: b.width, height: b.height }, isZone)).join('');
+}
+
+function groupBoxSvg(g: PositionedGroup, isZone: boolean): string {
+  if (g.spec.zoomFrom && g.spec.style !== 'subtle') {
+    const dash = g.spec.style === 'solid' ? '' : ' stroke-dasharray="5 3"';
+    return `<rect x="${fmt(g.x)}" y="${fmt(g.y)}" width="${fmt(g.width)}" height="${fmt(g.height)}" rx="8" fill="${ZOOM.tint}" stroke="${ZOOM.ink}" stroke-width="1.2"${dash}/>`;
+  }
   const nested = g.depth > 0 && !isZone;
   const dashed = nested && g.spec.variant === 'enclosure';
   return `<rect x="${fmt(g.x)}" y="${fmt(g.y)}" width="${fmt(g.width)}" height="${fmt(g.height)}" rx="${nested ? 10 : GEO.zoneRadius}" fill="${nested ? NESTED_FILL : ZONE_FILL}" stroke="${dashed ? '#9CA3AF' : 'none'}"${dashed ? ' stroke-width="1" stroke-dasharray="5 4"' : ''}/>`;
@@ -98,6 +130,37 @@ function arrowHead(tip: { x: number; y: number }, from: { x: number; y: number }
   const bx = tip.x - ux * 8;
   const by = tip.y - uy * 8;
   return `<path d="M ${fmt(tip.x)} ${fmt(tip.y)} L ${fmt(bx - uy * 4)} ${fmt(by + ux * 4)} L ${fmt(tip.x - ux * 6)} ${fmt(tip.y - uy * 6)} L ${fmt(bx + uy * 4)} ${fmt(by - ux * 4)} Z" fill="${INK}" stroke="none"/>`;
+}
+
+type Pt = { x: number; y: number };
+
+/**
+ * Where a wire crosses a perpendicular wire drawn before it, a short white stroke under the later wire
+ * opens a gap in the earlier one. Contacts within 4px of a segment end are junctions, not crossings.
+ */
+function crossingHalos(edges: PositionedEdge[]): string[] {
+  const CLEAR = 4;
+  const REACH = 3;
+  const segments = (e: PositionedEdge) => e.points.slice(1).map((q, i): [Pt, Pt] => [e.points[i], q]);
+  const horizontal = ([p, q]: [Pt, Pt]) => Math.abs(p.y - q.y) < 0.01 && Math.abs(p.x - q.x) > 0.01;
+  const vertical = ([p, q]: [Pt, Pt]) => Math.abs(p.x - q.x) < 0.01 && Math.abs(p.y - q.y) > 0.01;
+  const inside = (v: number, a: number, b: number) => v > Math.min(a, b) + CLEAR && v < Math.max(a, b) - CLEAR;
+  return edges.map((over, k) => {
+    const gaps = new Set<string>();
+    for (const s of segments(over)) {
+      for (const under of edges.slice(0, k)) {
+        for (const t of segments(under)) {
+          const flat = horizontal(s) && vertical(t);
+          if (!flat && !(vertical(s) && horizontal(t))) continue;
+          const [h, v] = flat ? [s, t] : [t, s];
+          const [x, y] = [v[0].x, h[0].y];
+          if (!inside(x, h[0].x, h[1].x) || !inside(y, v[0].y, v[1].y)) continue;
+          gaps.add(flat ? `M ${fmt(x - REACH)} ${fmt(y)} H ${fmt(x + REACH)}` : `M ${fmt(x)} ${fmt(y - REACH)} V ${fmt(y + REACH)}`);
+        }
+      }
+    }
+    return gaps.size ? `<path d="${[...gaps].join(' ')}" fill="none" stroke="#FFFFFF" stroke-width="${GEO.haloWidth}"/>` : '';
+  });
 }
 
 function edgeSvg(e: PositionedEdge, prefix: string, inline: boolean): string {
@@ -137,11 +200,25 @@ export function renderBody(layout: DiagramLayout, opts: SystemRenderOptions = {}
     marker(`${prefix}-arrow`, 8, 'M 0 0.5 L 8 4.5 L 0 8.5 L 2 4.5 Z') +
     marker(`${prefix}-arrow-start`, 1, 'M 9 0.5 L 1 4.5 L 9 8.5 L 7 4.5 Z');
 
-  const body = [
-    ...layout.groups.filter((g) => !(g.depth > 0 && !g.spec.label && !data.zones.includes(g.spec.id)
+  // Cones go over the zones that contain their source (so the rays visibly leave the node) and under everything else.
+  const coneHosts = new Set<string>();
+  for (const c of data.zoomCones) {
+    for (let id = layout.nodeMap.get(c.source)?.spec.group; id && !coneHosts.has(id); id = layout.groupMap.get(id)?.spec.parent) coneHosts.add(id);
+  }
+  const cone = (c: ZoomCone) => fade(coneSvg(c), dimNode(c.source) || dimGroup(c.group));
+  const isHost = (g: PositionedGroup) => coneHosts.has(g.spec.id);
+  const halos = crossingHalos(layout.edges);
+
+  const visible = layout.groups.filter((g) => !(g.depth > 0 && !g.spec.label && !data.zones.includes(g.spec.id)
       && layout.nodes.filter((n) => n.spec.group === g.spec.id).length === 1
-      && !layout.groups.some((c) => c.spec.parent === g.spec.id))).map((g) => fade(groupSvg(g, data.zones.includes(g.spec.id)), dimGroup(g.spec.id))),
-    ...layout.edges.map((e) => fade(edgeSvg(e, prefix, inline), dimNode(e.spec.from) && dimNode(e.spec.to))),
+      && !layout.groups.some((c) => c.spec.parent === g.spec.id)));
+  const box = (g: PositionedGroup) => fade(groupSvg(g, data.zones.includes(g.spec.id), data.segments[g.spec.id]), dimGroup(g.spec.id));
+
+  const body = [
+    ...visible.filter(isHost).map(box),
+    ...data.zoomCones.map(cone),
+    ...visible.filter((g) => !isHost(g)).map(box),
+    ...layout.edges.map((e, i) => fade(halos[i] + edgeSvg(e, prefix, inline), dimNode(e.spec.from) && dimNode(e.spec.to))),
     ...layout.nodes.map((n) => fade(nodeSvg(n), dimNode(n.spec.id))),
     ...layout.edges.map((e) => {
       const b = e.labelBox;

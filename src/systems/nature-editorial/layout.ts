@@ -13,10 +13,18 @@ export type Side = 'top' | 'bottom' | 'left' | 'right';
 
 export interface NodeText { text: string; size: number; height: number; width: number; italic?: boolean }
 export interface TrackMark extends Rect { label: string; color: string; glyph: 'matrix' | 'strip' | 'drum' | 'none' }
+/** One overhead data highway: faint identity guide, white crossing gaps and the wires riding on it. */
+export interface HighwayLane { color: string; guide: Pt[]; gaps: Pt[][]; edges: number[] }
+/** Nature-style return pill; the arrow is a unit vector because PDF base-14 Helvetica has no arrow glyphs. */
+export interface RecyclePill { text: string; ux: number; uy: number }
 export interface NatureData {
   nodeText: Record<string, NodeText[]>;
   edgeColors: string[];
   trackMarks: TrackMark[];
+  highways: HighwayLane[];
+  pills: Record<number, RecyclePill>;
+  /** Overrides for group captions that would otherwise be struck through by a highway riser. */
+  groupLabels: Record<string, { x: number; masked: boolean }>;
 }
 
 const GLYPH_BOX = { matrix: { w: 32, h: 32 }, strip: { w: 56, h: 9 }, drum: { w: 22, h: 24 } };
@@ -125,6 +133,10 @@ function simplify(pts: Pt[]): Pt[] {
 }
 
 // ───────────────────────────── ranking ─────────────────────────────
+
+/** Track colours are free-form strings in the schema; only opaque literals may reach an SVG attribute. */
+const safeColor = (c?: string) =>
+  c && /^(#[0-9a-f]{3}|#[0-9a-f]{6}|(?!currentcolor$)[a-z]+|rgb\([\d\s.,%]+\))$/i.test(c) ? c : undefined;
 
 interface Box extends Rect { id: string; spec: NodeSpec; rank: number }
 
@@ -239,6 +251,8 @@ const PORTS = [0, -0.25, 0.25, -0.38, 0.38, -0.13, 0.13];
 const CHANNELS = [12, 19, 26, 33, 8, 42];
 
 interface RouteCtx {
+  /** The band above the modules belongs to track highways, so detours go underneath. */
+  highways: boolean;
   boxes: Box[];
   groups: Rect[];
   routed: Routed[];
@@ -248,7 +262,7 @@ interface RouteCtx {
 
 function route(
   ctx: RouteCtx, a: Rect & { id: string; spec?: NodeSpec }, b: Rect & { id: string; spec?: NodeSpec },
-  edge: EdgeSpec, color: string, mode: { recycle: boolean; lane?: number; riser?: number; exit?: number }
+  edge: EdgeSpec, color: string, mode: { recycle: boolean; lane?: number; riser?: number; exit?: number; minRun?: number }
 ): Candidate {
   const cx = (r: Rect) => r.x + r.width / 2;
   const cy = (r: Rect) => r.y + r.height / 2;
@@ -261,8 +275,14 @@ function route(
     const stubs: Array<{ pts: Pt[]; side: Side }> = [];
     const side: Side = y < cy(r) ? 'top' : 'bottom';
     for (const x of xs(r)) stubs.push({ side, pts: [{ x, y: side === 'top' ? r.y : r.y + r.height }, { x, y }] });
+    // A narrow module stacked with wider ones must step out past the whole column before turning.
+    const peers = ctx.boxes.filter((o) => o.x < r.x + r.width && o.x + o.width > r.x);
+    const reach = dir === 1
+      ? Math.max(0, ...peers.map((o) => o.x + o.width - r.x - r.width))
+      : Math.max(0, ...peers.map((o) => r.x - o.x));
+    const channels = CHANNELS.slice(0, 4);
     for (const py of ys(r).slice(0, 3)) {
-      for (const d of CHANNELS.slice(0, 4)) {
+      for (const d of reach > 1 ? [...channels, ...channels.map((c) => c + reach)] : channels) {
         const x = dir === 1 ? r.x + r.width + d : r.x - d;
         stubs.push({
           side: dir === 1 ? 'right' : 'left',
@@ -276,7 +296,8 @@ function route(
   let best: Candidate | undefined;
   const consider = (pts: Pt[], fromSide: Side, toSide: Side, bias = 0) => {
     const path = simplify(pts);
-    if (path.length < 2) return;
+    // A return wire that folds back onto itself collapses to a point; it needs a real rail.
+    if (path.length < (mode.recycle ? 3 : 2)) return;
     let len = 0;
     for (let i = 1; i < path.length; i++) len += Math.abs(path[i].x - path[i - 1].x) + Math.abs(path[i].y - path[i - 1].y);
     let cost = len * 0.04 + (path.length - 2) * 3 + bias;
@@ -292,14 +313,20 @@ function route(
     const outs = toLane(a, laneY, forward || mode.recycle ? 1 : -1);
     const ins = toLane(b, laneY, -1);
     for (const o of outs) for (const i of ins) {
-      const port = Math.abs(o.pts[0].x - cx(a)) * 0.02 + Math.abs(i.pts[0].x - cx(b)) * 0.02;
+      // A rail that carries a pill should be long enough to show dashes on both sides of it.
+      const short = Math.max(0, (mode.minRun ?? 0) - Math.abs(o.pts[o.pts.length - 1].x - i.pts[i.pts.length - 1].x));
+      const port = short * 2 + Math.abs(o.pts[0].x - cx(a)) * 0.02 + Math.abs(i.pts[0].x - cx(b)) * 0.02;
       consider([...o.pts, ...[...i.pts].reverse()], o.side, i.side, bias + port);
     }
   };
 
-  if (mode.recycle && a.id === b.id) {
+  const roomBelow = !ctx.boxes.some((o) =>
+    o.id !== a.id && o.y > a.y && o.x < a.x + a.width + 4 && o.x + o.width > a.x - 4);
+  if (mode.recycle && a.id === b.id && roomBelow) {
     // Self-iteration: leave and re-enter at two distinct points of the same face.
-    const y = mode.lane!, base = a.y + a.height, out = cx(a) + a.width * 0.3, back = cx(a) - a.width * 0.3;
+    const y = mode.lane!, half = Math.min(a.width * 0.44, Math.max(a.width * 0.3, (mode.minRun ?? 0) / 2));
+    const out = cx(a) + half, back = cx(a) - half;
+    const base = a.spec?.shape === 'circle' ? a.y + a.height - (a.height / 2) * recede(a, out) : a.y + a.height;
     return {
       pts: [{ x: out, y: base }, { x: out, y }, { x: back, y }, { x: back, y: base }],
       fromSide: 'bottom', toSide: 'bottom', cost: 0,
@@ -363,13 +390,106 @@ function route(
     // Lanes clear group frames too, so wires never strike through a group label.
     const between = [...ctx.boxes, ...ctx.groups].filter((n) => n.x < span.x + span.width && n.x + n.width > span.x);
     const top = Math.min(a.y, b.y, ...between.map((n) => n.y));
-    for (let k = 0; k < 6; k++) viaLane(top - 14 - k * 12, 10 + k);
+    const low = Math.max(a.y + a.height, b.y + b.height, ...between.map((n) => n.y + n.height));
+    for (let k = 0; k < 6; k++) viaLane(ctx.highways ? low + 14 + k * 12 : top - 14 - k * 12, 10 + k);
     if (!best || best.cost >= 1e6) {
-      viaLane(ctx.top - 16, 20);
+      if (!ctx.highways) viaLane(ctx.top - 16, 20);
       viaLane(ctx.bottom + 16, 22);
     }
   }
   return best!;
+}
+
+// ───────────────────────────── track highways ─────────────────────────────
+
+const LANE_GAP = 20;
+const LANE_CLEARANCE = 22;
+const PORT_GAP = 9;
+
+type End = 'in' | 'out';
+interface HighwayEdge { index: number; from: string; to: string; track: string }
+/** A lane-to-module connection, listed from the module border up to its highway. */
+interface Port { x: number; stub: Pt[]; side: Side }
+
+/** How far a round border recedes at `x`: 0 at the centre, 1 at the extremes. */
+const recede = (b: Rect, x: number) => {
+  const k = Math.min(1, Math.abs(x - (b.x + b.width / 2)) / (b.width / 2));
+  return 1 - Math.sqrt(1 - k * k);
+};
+
+const topBorder = (b: Rect & { spec?: NodeSpec }, x: number) =>
+  b.spec?.shape === 'circle' ? b.y + (b.height / 2) * recede(b, x) : b.y;
+
+/** Smallest module width whose top edge can hold its highway ports without touching wires. */
+const portWidth = (ins: number, outs: number) =>
+  ins && outs ? 2 * ((Math.max(ins, outs) - 1) * PORT_GAP + 14) : (Math.max(ins, outs) - 1) * PORT_GAP + 16;
+
+function planHighways(
+  edges: HighwayEdge[], order: string[], laneY: Map<string, number>, boxes: Box[],
+  endpoint: (id: string) => Rect & { id: string; spec?: NodeSpec },
+  contains: (outer: string, node: string) => boolean,
+  column: (id: string, end: End) => { left: number; right: number }
+): Map<number, Candidate> {
+  const ports = new Map<string, Port>();
+  const key = (id: string, end: End, track: string) => JSON.stringify([id, end, track]);
+  const used: Array<{ x: number; track: string }> = [];
+  const free = (x: number, track: string, step: number) => {
+    while (used.some((u) => u.track !== track && Math.abs(u.x - x) < 6)) x += step;
+    used.push({ x, track });
+    return x;
+  };
+  const isNode = (id: string) => boxes.some((b) => b.id === id);
+  // Module ports claim their positions first; group frames then dodge them.
+  const ids = [...new Set(edges.flatMap((e) => [e.from, e.to]))].sort((a, b) => Number(isNode(b)) - Number(isNode(a)));
+  for (const id of ids) {
+    const r = endpoint(id);
+    // Nested port order: arrivals run lowest lane → highest, departures highest → lowest,
+    // so wires of one module never cross each other on the way to their lanes.
+    const outs = order.filter((t) => edges.some((e) => e.from === id && e.track === t));
+    const ins = order.filter((t) => edges.some((e) => e.to === id && e.track === t)).reverse();
+    const blocked = boxes.some((b) =>
+      b.id !== id && !contains(id, b.id) && b.y < r.y && b.x < r.x + r.width + 4 && b.x + b.width > r.x - 4);
+    // Operators and modules pinned to a small width share one evenly spaced row of ports.
+    const total = ins.length + outs.length;
+    const quarter = r.width / 2 - 14;
+    const packed = r.spec?.shape === 'circle' || (Math.max(ins.length, outs.length) - 1) * 6 > quarter;
+    const pitch = total > 1 ? Math.min(PORT_GAP, (r.width * 0.8) / (total - 1)) : 0;
+    const place = (list: string[], end: End, centre: number, room: number) => {
+      const gap = list.length > 1 ? Math.min(14, room / (list.length - 1)) : 0;
+      list.forEach((track, k) => {
+        const y = laneY.get(track)!;
+        if (!blocked) {
+          const slot = (end === 'in' ? 0 : ins.length) + k;
+          let x = packed
+            ? r.x + r.width / 2 + (slot - (total - 1) / 2) * pitch
+            : r.x + centre * r.width + (k - (list.length - 1) / 2) * gap;
+          x = isNode(id) ? x : free(x, track, 7);
+          if (isNode(id)) used.push({ x, track });
+          ports.set(key(id, end, track), { x, side: 'top', stub: [{ x, y: topBorder(r, x) }, { x, y }] });
+          return;
+        }
+        // Another module sits overhead: use the side face and climb through the clear gutter.
+        const col = column(id, end);
+        const x = end === 'out'
+          ? free(Math.max(col.right, r.x + r.width) + 8, track, 8)
+          : free(Math.min(col.left, r.x) - 14, track, -8);
+        const f = r.spec?.shape === 'circle' ? 0.5 : (k + 1) / (list.length + 1);
+        const py = r.y + r.height * f;
+        ports.set(key(id, end, track), {
+          x, side: end === 'out' ? 'right' : 'left',
+          stub: [{ x: end === 'out' ? r.x + r.width : r.x, y: py }, { x, y: py }, { x, y }],
+        });
+      });
+    };
+    const both = ins.length > 0 && outs.length > 0;
+    const room = both ? quarter : r.width - 16;
+    place(ins, 'in', both ? 0.27 : 0.5, room);
+    place(outs, 'out', both ? 0.73 : 0.5, room);
+  }
+  return new Map(edges.map((e) => {
+    const a = ports.get(key(e.from, 'out', e.track))!, b = ports.get(key(e.to, 'in', e.track))!;
+    return [e.index, { pts: simplify([...a.stub, ...[...b.stub].reverse()]), fromSide: a.side, toSide: b.side, cost: 0 }];
+  }));
 }
 
 // ───────────────────────────── label placement ─────────────────────────────
@@ -446,8 +566,22 @@ function layoutGraph(spec: DiagramSpec): DiagramLayout {
 
   const tracks = (spec.tracks ?? []).filter((t) => edges.some((e, i) => e.track === t.id && !back[i]));
   const trackColor = new Map(
-    (spec.tracks ?? []).map((t, i) => [t.id, t.color ?? (t.role ? ROLE_WIRE[t.role] : TRACK_PALETTE[i % TRACK_PALETTE.length])])
+    (spec.tracks ?? []).map((t, i) => [t.id, safeColor(t.color) ?? (t.role ? ROLE_WIRE[t.role] : TRACK_PALETTE[i % TRACK_PALETTE.length])])
   );
+  // Two or more declared tracks switch the figure to parallel overhead highways.
+  const highwayMode = (spec.tracks ?? []).length > 1 && tracks.length > 0;
+  const onHighway = (i: number) => highwayMode && !back[i] && tracks.some((t) => t.id === edges[i].track);
+  const portTracks = (id: string, end: 'from' | 'to') =>
+    new Set(edges.filter((e, i) => onHighway(i) && e[end] === id).map((e) => e.track)).size;
+  for (const b of boxes) {
+    const [ins, outs] = [portTracks(b.id, 'to'), portTracks(b.id, 'from')];
+    if (b.spec.shape === 'circle') {
+      if (ins + outs > 3) b.width = b.height = Math.max(b.width, Math.ceil((ins + outs - 1) * 8.75));
+      continue;
+    }
+    if (ins + outs === 0 || (vertical ? b.spec.height : b.spec.width)) continue;
+    b.width = Math.max(b.width, portWidth(ins, outs));
+  }
   const colors = edges.map((e) => {
     if (e.track && trackColor.has(e.track)) return trackColor.get(e.track)!;
     if (e.role) return ROLE_WIRE[e.role];
@@ -479,6 +613,15 @@ function layoutGraph(spec: DiagramSpec): DiagramLayout {
       const main = col[spine];
       main.y = -main.height / 2;
       const others = col.filter((_, i) => i !== spine);
+      if (highwayMode) {
+        // Keep the band overhead clear: at most one tracked module may sit above an untracked spine.
+        const tracked = (b: Box) => portTracks(b.id, 'from') + portTracks(b.id, 'to') > 0;
+        const lift = tracked(main) ? undefined : others.find(tracked);
+        if (lift) stack([lift], main.y, -1);
+        stack(others.filter((b) => b !== lift), main.y + main.height, 1);
+        col.forEach((b) => centreY.set(b.id, b.y + b.height / 2));
+        return;
+      }
       // Side inputs sit above the spine first, then alternate below.
       stack(others.filter((_, i) => i % 2 === 0), main.y, -1);
       stack(others.filter((_, i) => i % 2 === 1), main.y + main.height, 1);
@@ -506,9 +649,17 @@ function layoutGraph(spec: DiagramSpec): DiagramLayout {
       if (back[i]) return;
       const a = byId.get(resolve(e.from, 'from')!)!, b = byId.get(resolve(e.to, 'to')!)!;
       if (a.rank !== r || b.rank !== r + 1 || !e.label) return;
-      gap = Math.max(gap, (vertical ? SIZE.edge * 2.4 : measureRichLine(e.label, SIZE.edge).width + 20));
+      const need = vertical ? SIZE.edge * 2.4 : measureRichLine(e.label, SIZE.edge).width + 20;
+      // On a highway the label may also use the run above the two modules' inner quarters.
+      gap = Math.max(gap, onHighway(i) ? need - (a.width + b.width) * 0.25 : need);
     });
-    for (const t of tracks) {
+    if (highwayMode) {
+      // Modules with a neighbour overhead reach their lanes through this gutter.
+      const lower = (c: Box[], end: 'from' | 'to') =>
+        c.filter((b) => c.some((o) => o.y < b.y)).reduce((s, b) => s + portTracks(b.id, end), 0);
+      const risers = lower(col, 'from') + lower(next, 'to');
+      if (risers) gap = Math.max(gap, baseGap + 8 * risers);
+    } else for (const t of tracks) {
       if (edges.some((e) => e.track === t.id && byId.get(resolve(e.from, 'from')!)!.rank === r)) {
         gap = Math.max(gap, baseGap + 8 * tracks.length);
       }
@@ -538,7 +689,7 @@ function layoutGraph(spec: DiagramSpec): DiagramLayout {
       const labelW = measureRichLine([g.label, g.repeat].filter(Boolean).join(' '), SIZE.sub).width + 16;
       const width = Math.max(inner.width + p * 2, vertical ? 0 : labelW);
       groupRects.set(g.id, vertical
-        ? { x: inner.x - p - head, y: inner.y - p, width: inner.width + p * 2 + head, height: Math.max(inner.height + p * 2, labelW) }
+        ? { x: inner.x - p - (mirrored ? 0 : head), y: inner.y - p, width: inner.width + p * 2 + head, height: Math.max(inner.height + p * 2, labelW) }
         : { x: inner.x + inner.width / 2 - width / 2, y: inner.y - p - head, width, height: inner.height + p * 2 + head });
     }
   };
@@ -572,11 +723,20 @@ function layoutGraph(spec: DiagramSpec): DiagramLayout {
   // Routing
   const rects: Rect[] = [...boxes, ...groupRects.values()];
   const all = union(rects);
-  const ctx: RouteCtx = { boxes, groups: [...groupRects.values()], routed: [], top: all.y, bottom: all.y + all.height };
+  const ctx: RouteCtx = { highways: highwayMode, boxes, groups: [...groupRects.values()], routed: [], top: all.y, bottom: all.y + all.height };
   const endpoint = (id: string) => byId.get(id) ?? { id, ...groupRects.get(id)! };
   const rankOf = (id: string, end: 'from' | 'to') => byId.get(resolve(id, end)!)!.rank;
-  const lanes = tracks.filter((t) => edges.some((e, i) => !back[i] && e.track === t.id && rankOf(e.to, 'to') - rankOf(e.from, 'from') > 1));
-  const laneY = new Map(lanes.map((t, i) => [t.id, all.y - 18 - (lanes.length - 1 - i) * 22]));
+  const lanes = highwayMode ? tracks
+    : tracks.filter((t) => edges.some((e, i) => !back[i] && e.track === t.id && rankOf(e.to, 'to') - rankOf(e.from, 'from') > 1));
+  // Highway labels sit between lanes, so tall (math) or, in vertical flow, wide labels push them apart.
+  const laneGap = highwayMode
+    ? Math.max(LANE_GAP, ...edges.filter((e, i) => e.label && onHighway(i)).map((e) => {
+        const m = measureRichLine(e.label!, SIZE.edge);
+        return vertical ? m.width + 14 : m.height + 6;
+      }))
+    : 22;
+  const laneY = new Map(lanes.map((t, i) =>
+    [t.id, all.y - (highwayMode ? LANE_CLEARANCE : 18) - (lanes.length - 1 - i) * laneGap]));
   const results = new Array<Candidate>(edges.length);
   const span = (i: number) => rankOf(edges[i].to, 'to') - rankOf(edges[i].from, 'from');
   const idx = edges.map((_, i) => i);
@@ -587,13 +747,25 @@ function layoutGraph(spec: DiagramSpec): DiagramLayout {
   };
 
   // Short spine links first (they earn the straight corridors), then side links, highways, recycling.
-  const isLane = (i: number) => Boolean(edges[i].track && laneY.has(edges[i].track!) && span(i) > 1);
+  const isLane = (i: number) => onHighway(i) || Boolean(edges[i].track && laneY.has(edges[i].track!) && span(i) > 1);
+  if (highwayMode) {
+    const plan = planHighways(
+      idx.filter(onHighway).map((i) => ({ index: i, from: edges[i].from, to: edges[i].to, track: edges[i].track! })),
+      tracks.map((t) => t.id), laneY, boxes, endpoint,
+      (outer, node) => chain(byId.get(node)!.spec.group).includes(outer),
+      (id, end) => {
+        const col = columns[rankOf(id, end === 'out' ? 'from' : 'to')];
+        return { left: Math.min(...col.map((b) => b.x)), right: Math.max(...col.map((b) => b.x + b.width)) };
+      }
+    );
+    plan.forEach((c, i) => commit(i, c));
+  }
   const direct = idx.filter((i) => !back[i] && !isLane(i))
     .sort((a, b) => Number(onSpine(b)) - Number(onSpine(a)) || span(a) - span(b));
   for (const i of direct) {
     commit(i, route(ctx, endpoint(edges[i].from), endpoint(edges[i].to), edges[i], colors[i], { recycle: false }));
   }
-  for (const i of idx.filter((i) => !back[i] && isLane(i)).sort((a, b) => span(b) - span(a))) {
+  for (const i of idx.filter((i) => !back[i] && isLane(i) && !onHighway(i)).sort((a, b) => span(b) - span(a))) {
     const a = endpoint(edges[i].from);
     const own = lanes.filter((t) => edges.some((e) => e.track === t.id && e.from === edges[i].from));
     const k = own.findIndex((t) => t.id === edges[i].track);
@@ -604,11 +776,27 @@ function layoutGraph(spec: DiagramSpec): DiagramLayout {
       exit: a.y + (a.height * (k + 1)) / (own.length + 1),
     }));
   }
-  let rail = Math.max(ctx.bottom, ...ctx.routed.flatMap((r) => r.pts.map((p) => p.y))) + 16;
+  // Recycling rails run underneath; explicit `recycle` edges carry a pill centred on the rail.
+  const pillOf = (i: number) => {
+    if (!edges[i].recycle) return undefined;
+    const text = (edges[i].label ?? 'Recycling').replace(/^\s*[←→↑↓⟵⟶]\s*/, '');
+    const m = measureRichLine(text, SIZE.edge);
+    return { text, width: m.width + 32, height: Math.max(17, m.height + 4) };
+  };
+  const railY = new Map<number, number>();
+  let floor = Math.max(ctx.bottom, ...ctx.routed.flatMap((r) => r.pts.map((p) => p.y))) - 11;
   for (const i of idx.filter((i) => back[i]).sort((a, b) => Math.abs(span(a)) - Math.abs(span(b)))) {
-    const c = route(ctx, endpoint(edges[i].from), endpoint(edges[i].to), edges[i], colors[i], { recycle: true, lane: rail });
+    const pill = pillOf(i);
+    const half = pill ? (vertical ? pill.width : pill.height) / 2 : 0;
+    const rail = floor + Math.max(27, half + 19);
+    const c = route(ctx, endpoint(edges[i].from), endpoint(edges[i].to), edges[i], colors[i], {
+      recycle: true, lane: rail, minRun: !pill ? 12 : vertical ? pill.height + 28 : pill.width + 28,
+    });
     commit(i, c);
-    rail += 27;
+    railY.set(i, rail);
+    const run = c.pts.filter((p) => Math.abs(p.y - rail) < 0.5).map((p) => p.x);
+    const hangs = pill && !vertical && Math.max(...run) - Math.min(...run) < pill.width + 16;
+    floor = rail + (hangs ? pill.height : Math.max(0, half - 8.5));
   }
 
   // Flow space → screen space
@@ -628,12 +816,68 @@ function layoutGraph(spec: DiagramSpec): DiagramLayout {
   const nodes: PositionedNode[] = boxes.map((b) => ({ spec: b.spec, ...rect(b), isManual: false }));
   const pGroups: PositionedGroup[] = [...ordered].reverse().map((g) => ({ spec: g, ...rect(groupRects.get(g.id)!), depth: depthOf(g.id) }));
   const wires = results.map((r) => r.pts.map(pt));
+  // Drums have elliptical lids and bases: pull vertical wire ends onto the visible curve.
+  wires.forEach((w, i) => {
+    for (const [id, p] of [[edges[i].from, w[0]], [edges[i].to, w[w.length - 1]]] as Array<[string, Pt]>) {
+      const n = nodes.find((n) => n.spec.id === id);
+      if (n?.spec.shape !== 'cylinder') continue;
+      const sag = Math.min(8, n.height * 0.14) * recede(n, p.x);
+      if (Math.abs(p.y - n.y) < 0.5) p.y += sag;
+      else if (Math.abs(p.y - n.y - n.height) < 0.5) p.y -= sag;
+    }
+  });
+  const groupLabels: NatureData['groupLabels'] = {};
   const taken: Rect[] = pGroups
     .filter((g) => g.spec.label)
-    .map((g) => ({ x: g.x + 4, y: g.y + 3, width: measureRichLine(g.spec.label, SIZE.sub).width + 8, height: 14 }));
+    .map((g) => {
+      const box = { x: g.x + 4, y: g.y + 3, width: measureRichLine(g.spec.label, SIZE.sub).width + 8, height: 14 };
+      if (highwayMode) {
+        // Slide the caption along its band until no riser strikes through it.
+        const full = measureRichLine([g.spec.label, g.spec.repeat].filter(Boolean).join(' '), SIZE.sub).width + 8;
+        const struck = (x: number) => wires.some((w) => w.some((p, k) =>
+          k > 0 && overlap(segRect(w[k - 1], p), { x, y: g.y + 1, width: full, height: 17 }, 1)));
+        let x = box.x;
+        while (struck(x) && x + full < g.x + g.width - 4) x += 3;
+        const masked = struck(x) || x + full > g.x + g.width;
+        if (masked) x = box.x;
+        groupLabels[g.spec.id] = { x: x + 4, masked };
+        box.x = x;
+      }
+      return box;
+    });
 
   const trackMarks: TrackMark[] = [];
-  for (const t of tracks) {
+  const highways: HighwayLane[] = [];
+  if (highwayMode) {
+    const mine = (id: string) => idx.filter((i) => onHighway(i) && edges[i].track === id);
+    const onLane = (i: number, y: number) => results[i].pts.filter((p) => Math.abs(p.y - y) < 0.5);
+    const first = Math.min(...tracks.flatMap((t) => mine(t.id).flatMap((i) => onLane(i, laneY.get(t.id)!).map((p) => p.x))));
+    const lowest = Math.max(...laneY.values());
+    const heads = tracks.map((t) => {
+      const glyph = t.glyph ?? 'none';
+      const gw = glyph === 'none' ? 0 : glyph === 'strip' ? 27 : 13;
+      return { t, glyph, w: measureRichLine(t.label, SIZE.edge).width + gw + 2 };
+    });
+    const headW = Math.max(...heads.map((h) => h.w));
+    heads.forEach(({ t, glyph, w }, k) => {
+      const y = laneY.get(t.id)!, color = trackColor.get(t.id)!;
+      // Horizontal flow: one header column. Vertical flow: headers step down so each clears the next lane.
+      const box = vertical
+        ? { x: Math.min(all.x - 6, first - 12) - (tracks.length - k) * 15, y: y - 5, width: 13, height: w }
+        : { x: first - 14 - headW, y: y - 6.5, width: w, height: 13 };
+      const lane = mine(t.id);
+      const end = Math.max(...lane.flatMap((i) => onLane(i, y).map((p) => p.x)));
+      const climbs = y < lowest ? [...new Set(lane.flatMap((i) => onLane(i, y).map((p) => p.x)))] : [];
+      highways.push({
+        color, edges: lane,
+        guide: [{ x: box.x + box.width + (vertical ? 3 : 5), y }, { x: end - 4, y }].map(pt),
+        gaps: climbs.map((u) => [{ x: u, y: y + 6 }, { x: u, y: lowest + 5 }].map(pt)),
+      });
+      const screen = rect(box);
+      taken.push(screen);
+      trackMarks.push({ ...screen, label: t.label, color, glyph });
+    });
+  } else for (const t of tracks) {
     const i = idx.find((i) => !back[i] && edges[i].track === t.id && isLane(i)) ?? idx.find((i) => edges[i].track === t.id)!;
     const glyph = t.glyph ?? 'none';
     const gw = glyph === 'none' ? 0 : glyph === 'strip' ? 27 : 13;
@@ -650,11 +894,41 @@ function layoutGraph(spec: DiagramSpec): DiagramLayout {
     trackMarks.push({ ...box, label: t.label, color: trackColor.get(t.id)!, glyph });
   }
 
+  const pills: Record<number, RecyclePill> = {};
+  const placePill = (i: number, w: number, h: number): Rect => {
+    const rail = railY.get(i)!;
+    const at = results[i].pts.flatMap((p, k) => (Math.abs(p.y - rail) < 0.5 ? [wires[i][k]] : []));
+    const [a, b] = at.length > 1 ? [at[0], at[at.length - 1]] : [wires[i][0], wires[i][wires[i].length - 1]];
+    const len = Math.hypot(b.x - a.x, b.y - a.y) || 1;
+    pills[i] = { text: pillOf(i)!.text, ux: (b.x - a.x) / len, uy: (b.y - a.y) / len };
+    // Too short to frame: hang the pill just under the rail instead of hiding it.
+    const hang = !vertical && len < w + 16 ? h / 2 + 4 : 0;
+    const others = wires.filter((_, k) => k !== i);
+    let best: { r: Rect; cost: number } | undefined;
+    for (const f of hang ? [0.5] : [0.5, 0.45, 0.55, 0.4, 0.6, 0.35, 0.65, 0.3, 0.7, 0.25, 0.75, 0.2, 0.8]) {
+      const r = { x: a.x + (b.x - a.x) * f - w / 2, y: a.y + (b.y - a.y) * f - h / 2 + hang, width: w, height: h };
+      let cost = Math.abs(f - 0.5) * 10 + [...nodes, ...taken].filter((n) => overlap(r, n, 2)).length * 1000;
+      for (const wire of others) for (let k = 1; k < wire.length; k++) {
+        if (overlap(segRect(wire[k - 1], wire[k]), r, 3)) cost += 30;
+      }
+      if (!best || cost < best.cost) best = { r, cost };
+    }
+    return best!.r;
+  };
+
+  // Pills are pinned to their rails, so they are placed before the free-floating labels.
+  const pillBoxes = new Map(idx.filter((i) => back[i] && edges[i].recycle).map((i) => {
+    const size = pillOf(i)!;
+    const box = placePill(i, size.width, size.height);
+    taken.push(box);
+    return [i, box] as const;
+  }));
+
   const pEdges: PositionedEdge[] = edges.map((e, i) => {
     const recycle = back[i];
     const label = e.label ?? (e.recycle ? 'Recycling' : undefined);
-    let labelBox: Rect | undefined;
-    if (label) {
+    let labelBox: Rect | undefined = pillBoxes.get(i);
+    if (label && !labelBox) {
       const m = measureRichLine(label, SIZE.edge);
       labelBox = placeLabel(wires[i], m.width + 4, Math.max(13, m.height), nodes, taken, wires,
         recycle ? 'below' : 'above', 'middle');
@@ -688,12 +962,15 @@ function layoutGraph(spec: DiagramSpec): DiagramLayout {
   nodes.forEach(shift);
   pGroups.forEach(shift);
   trackMarks.forEach(shift);
+  // Transformed points are fresh objects, so shifting them in place cannot alias edge geometry.
+  for (const h of highways) [h.guide, ...h.gaps].forEach((line) => line.forEach(shift));
+  for (const g of Object.values(groupLabels)) g.x += dx;
   for (const e of pEdges) {
     e.points = e.points.map((p) => ({ x: p.x + dx, y: p.y + dy }));
     if (e.labelBox) shift(e.labelBox);
   }
 
-  const data: NatureData = { nodeText, edgeColors: colors, trackMarks };
+  const data: NatureData = { nodeText, edgeColors: colors, trackMarks, highways, pills, groupLabels };
   return {
     system: 'nature-editorial',
     systemData: data as unknown as Record<string, unknown>,

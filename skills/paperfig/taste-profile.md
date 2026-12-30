@@ -6,9 +6,9 @@
 
 | System | Target Venues | Signature Visual Grammar |
 | --- | --- | --- |
-| `ml-block` | NeurIPS, ICLR, ICML, CVPR, ICCV | Locked-width vertical stacks (`BT`), borderless pastel pills, `#F4F5F8` zones, external `N ×` multiplier, left residual rails, right conditioning bus, `token-grid`/`op`/`trapezoid`, Seaborn `darkgrid` plots |
-| `systems-blueprint` | OSDI, SOSP, NSDI, FAST, IEEE TC/TPAMI | Sharp `0px` black-ink containment enclosures, zero-gap `strata`, slotted `table`, `cascade`/`...` replicas, strict 90° bus wires, circled `①②③` steps, top `wireLegend`, bottom `(a)/(b)` labels, 45° hatched B&W plots |
-| `nature-editorial` | *Nature*, *Nature Methods*, *Science* | Helvetica exclusively, proportional `weight:` modules, `0.7px` sharp hairlines on `#F8F9FA`, multi-track colored data highways, bottom dashed `recycle:` loop, inline `drum`/`matrix`/`strip` glyphs, frameless bold `a`/`b`/`c`, gridless plots + capless whiskers + `***` significance brackets |
+| `ml-block` | NeurIPS, ICLR, ICML, CVPR, ICCV | Locked-width vertical stacks (`BT`), borderless pastel pills, `#F4F5F8` zones, external `N ×` multiplier, left residual rails, right conditioning bus, **zoom-out callout cones (`zoomFrom`)**, **dual-stream spanning blocks (`spanGroups`)**, **automatic crossing white-halo bridges**, `token-grid`/`op`/`trapezoid`/`tensor-cube`, Seaborn `darkgrid` plots |
+| `systems-blueprint` | OSDI, SOSP, NSDI, FAST, IEEE TC/TPAMI | Sharp `0px` black-ink containment enclosures, zero-gap `strata`, slotted `table`, `cascade`/`...` replicas, **cross-node dash-dot pool slicing frames (`variant: pool` + `spanNodes`)**, **1F1B / Gantt execution `timeline` plots**, strict 90° bus wires, circled `①②③` steps, top `wireLegend`, bottom `(a)/(b)` labels, 45° hatched B&W plots with **zoomed `inset` & secondary right `y2Label` axis** |
+| `nature-editorial` | *Nature*, *Nature Methods*, *Science* | Helvetica exclusively, proportional `weight:` modules, `0.7px` sharp hairlines on `#F8F9FA`, **parallel multi-track overhead data highways** + **bottom slate `recycle:` pill**, inline `drum`/`matrix`/`strip` glyphs, frameless bold `a`/`b`/`c`, gridless plots + capless whiskers + **`points:` beeswarm replicate overlays** + `***` significance brackets + **triangular/diverging `heatmap`** + **`directLabels: true` end-of-curve labels** |
 
 ---
 
@@ -228,3 +228,21 @@ panels:
         - { from: "AF3\n2019 cut-off", to: "AutoDock\nVina", label: "***" }
         - { from: "AutoDock\nVina", to: "RoseTTAFold\nAll-Atom", label: "**" }
 ```
+
+---
+
+## Advanced Venue Idioms Quick Reference
+
+- **`ml-block` (`examples/system-ml-block-advanced.yaml`)**:
+  - Zoom-out callout cone: set `zoomFrom: <nodeId>` on a detail group (`DeepSeek-V3` / `Grounding DINO`).
+  - Dual-stream spanning block: set `spanGroups: [stream_c, stream_x]` on a shared node (`SD3 MM-DiT`).
+  - 3D feature volume: set `kind: tensor-cube`. Crossing wires automatically receive crisp white-halo jump bridges.
+- **`systems-blueprint` (`examples/system-systems-blueprint-advanced.yaml`)**:
+  - Cross-node dash-dot pool slicing: add a group with `variant: pool` and `spanNodes: [dram0, dram1, dram2]` (`Mooncake`).
+  - Pipeline/Gantt execution timeline: `plot: { kind: timeline, lanes: [...], blocks: [...], markers: [...], dependencies: [...] }` (`MegaScale` 1F1B / `Sarathi-Serve`).
+  - In-plot zoom inset & dual Y-axis: add `inset: { xDomain, yDomain, position, label }` and `y2Label` / `y2Domain` + `yAxis: right` on line/scatter series.
+- **`nature-editorial` (`examples/system-nature-editorial-advanced.yaml`)**:
+  - Full parallel overhead highways: declare 2+ `tracks:` and tag edges with `track: <id>`; add `recycle: true` for the bottom slate return pill (`AlphaFold 3`).
+  - Bar + beeswarm replicate overlay: add `points: [72.1, 74.8, ...]` to `bars` (or `points: [[...], ...]` to `grouped-bar` series).
+  - Correlation / diverging heatmap: `plot: { kind: heatmap, triangle: lower | upper | full, palette: diverging | sequential | viridis, rows, cols, values, cellLabels, colorbarLabel }`.
+  - Direct end-of-curve labels: set `directLabels: true` on `line` plots.

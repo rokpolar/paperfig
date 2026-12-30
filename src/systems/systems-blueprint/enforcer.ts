@@ -107,7 +107,10 @@ function normalizeGroup(
   violations: string[],
   prefix: string
 ): GroupSpec {
-  const group: GroupSpec = { ...raw };
+  const group: GroupSpec = {
+    ...raw,
+    spanNodes: raw.spanNodes ? [...raw.spanNodes] : undefined,
+  };
 
   if (group.badge) {
     delete group.badge;
@@ -194,6 +197,17 @@ function normalizeScope(
   const nodes = scope.nodes.map((n) =>
     normalizeNode(n, groupIds, normalizations, violations, prefix)
   );
+
+  const nodeIds = new Set(nodes.map((n) => n.id));
+  for (const g of groups) {
+    if (g.spanNodes && g.spanNodes.length > 0) {
+      const missing = g.spanNodes.filter((id) => !nodeIds.has(id));
+      for (const m of missing) {
+        violations.push(`${prefix}Pool group "${g.id}" spanNodes references unknown node "${m}".`);
+      }
+      g.spanNodes = g.spanNodes.filter((id) => nodeIds.has(id));
+    }
+  }
 
   const validIds = new Set<string>([
     ...nodes.map((n) => n.id),

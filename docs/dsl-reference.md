@@ -49,9 +49,10 @@ nodes:
     tags: [AdaLN]      # Optional monospace chips
     color: "#EBF4FF"   # Optional fill override; also `stroke` and `textColor` (literal CSS colors only)
     # System-native primitives (used when `system:` is set):
-    kind: default      # op | token-grid | trapezoid | trapezoid-up | strata | table | matrix-patch | vector-strip | drum | ellipsis
+    kind: default      # op | token-grid | trapezoid | trapezoid-up | tensor-cube | strata | table | matrix-patch | vector-strip | drum | ellipsis
     tokens: ["#F4B083", "#A9D18E"]   # (ml-block) color-coded token array for kind: token-grid
     dimmed: false                     # (ml-block) dim inactive comparison node/group (opacity 0.32)
+    spanGroups: [stream_c, stream_x]  # (ml-block) span shared block across 2+ parallel stream columns (MM-DiT)
     strata:                           # (systems-blueprint) zero-gap flush-stacked storage/memory tiers
       - { label: In-memory MVCC, shade: light }
       - { label: KV storage engine, shade: mid }
@@ -84,6 +85,8 @@ groups:
     repeat: "N ×"      # (ml-block) external side multiplier placed cleanly outside container
     dimmed: false      # (ml-block) dim inactive comparison column
     variant: column    # stack | column | zone | enclosure | pool | slab
+    zoomFrom: ffn      # (ml-block) draw dashed zoom-out callout cone from source node id to this detail group
+    spanNodes: [dram0, dram1]  # (systems-blueprint) cross-node dash-dot pool slicing frame over listed node ids (with variant: pool)
     tierBreak: false   # (systems-blueprint) dashed horizontal tier divider
     cascade: false     # (systems-blueprint) staggered replica enclosure cascade
 ```
@@ -114,25 +117,33 @@ edges:
 
 Declare publication-grade charts sharing all 12 PaperFig themes and inline `$LaTeX$` math.
 
-Supported `kind` values: `bar`, `grouped-bar`, `line`, `scatter`.
+Supported `kind` values: `bar`, `grouped-bar`, `line`, `scatter`, `timeline` (systems-blueprint), `heatmap` (nature-editorial).
 
 ```yaml
 title: Retrieval helps most with limited supervision
 theme: neurips
 plot:
-  kind: grouped-bar          # bar | grouped-bar | line | scatter
+  kind: grouped-bar          # bar | grouped-bar | line | scatter | timeline | heatmap
   width: 720                 # Optional canvas width in px (auto-fits inside panels)
   height: 440                # Optional canvas height in px
   orientation: vertical      # vertical | horizontal (for kind: bar)
   xLabel: 'Labeled examples $n$'
   yLabel: Validation accuracy
+  y2Label: GPU Utilization (%)   # Optional secondary right Y-axis (systems-blueprint; pair with series.yAxis: right)
+  y2Domain: [0, 100]
   xScale: linear             # linear | log (numeric line/scatter)
   yScale: linear             # linear | log
   yDomain: [0, 100]          # Optional explicit [min, max]; otherwise nice-number auto ticks
-  yUnit: '%'                 # Optional tick suffix (also xUnit, yFormat: '1f' | '2f' | '%')
+  yUnit: '%'                 # Optional tick suffix (also xUnit, y2Unit, yFormat: '1f' | '2f' | '%')
   grid: true
   showValues: false          # Default true for bar, false for grouped-bar/line/scatter
+  directLabels: false        # (nature-editorial) place series names directly at right ends of line curves
   legend: top                # top | right | inside-tr | inside-tl | inside-br | inside-bl | none
+  inset:                     # (systems-blueprint) in-plot zoomed inset box with dashed projection rays
+    xDomain: [40, 75]
+    yDomain: [40, 140]
+    position: tl             # tr | tl | br | bl
+    label: 'Zoom: 40-75'
   baseline:
     value: 88
     label: Full data
@@ -153,8 +164,11 @@ plot:
       errors: [2.2, 1.9, 1.5, 1.2]
 ```
 
-- **`bar`**: uses `bars: [{ label, value, error?, role?, highlight?, valueLabel? }]`.
-- **`line` / `scatter`**: uses `series: [{ name, role?, style?, marker?: 'circle'|'square'|'triangle'|'diamond'|'none', connect?, points: [{ x, y, error?, band?: [low, high], label?, size?, highlight? }] }]`.
+- **`bar`**: uses `bars: [{ label, value, error?, role?, highlight?, valueLabel?, points?: number[] }]` (`points` renders deterministic beeswarm replicate dots in `nature-editorial`).
+- **`grouped-bar`**: series also accepts `points?: number[][]` (per-category replicate dots).
+- **`line` / `scatter`**: uses `series: [{ name, role?, style?, marker?: 'circle'|'square'|'triangle'|'diamond'|'none', connect?, yAxis?: 'left'|'right', points: [{ x, y, error?, band?: [low, high], label?, size?, highlight? }] }]`.
+- **`timeline`**: (`systems-blueprint`) uses `lanes: string[]`, `blocks: [{ lane, start, end, label?, phase?: 'forward'|'backward'|'comm'|'bubble'|'prefill'|'decode'|'custom', role?, color?, hatched?, dashed? }]`, optional `markers: [{ at, label?, style?, color? }]`, and optional `dependencies: [{ fromLane, fromTime, toLane, toTime, style? }]`.
+- **`heatmap`**: (`nature-editorial`) uses `rows: string[]`, `cols: string[]`, `values: (number | null)[][]`, optional `cellLabels?: (string | undefined)[][]`, `triangle?: 'full'|'lower'|'upper'`, `palette?: 'diverging'|'sequential'|'viridis'`, `valueDomain?: [min, max]`, and `colorbarLabel?: string`.
 
 ---
 

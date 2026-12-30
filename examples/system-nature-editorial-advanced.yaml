@@ -1,0 +1,122 @@
+system: nature-editorial
+widthMode: nature-double
+panelLayout:
+  columns: 3
+  gap: 22
+panels:
+  - id: af3_highways
+    title: Parallel multi-track biomolecular structure prediction pipeline
+    colSpan: 3
+    direction: LR
+    tracks:
+      - { id: inputs, label: Inputs, color: "#123693", glyph: strip }
+      - { id: pair, label: Pair, color: "#0072B2", glyph: matrix }
+      - { id: single, label: Single, color: "#E69F00", glyph: strip }
+    nodes:
+      - { id: search, label: Genetic search, kind: drum, role: input }
+      - { id: embed, label: Input embedder, sublabel: "3 blocks", weight: 3 }
+      - { id: msa, label: MSA module, sublabel: "4 blocks", weight: 4, glyph: matrix, role: encoder }
+      - { id: pairformer, label: Pairformer, sublabel: "48 blocks", weight: 48, role: attention }
+      - { id: diffusion, label: Diffusion module, sublabel: "3 + 24 + 3 blocks", weight: 30, role: decoder }
+      - { id: confidence, label: Confidence module, sublabel: "4 blocks", weight: 4, role: output }
+    edges:
+      - { from: search, to: embed, track: inputs }
+      - { from: embed, to: msa, track: pair }
+      - { from: embed, to: pairformer, track: single }
+      - { from: embed, to: diffusion, track: inputs }
+      - { from: msa, to: pairformer, track: pair }
+      - { from: pairformer, to: diffusion, track: pair, label: "pair repr" }
+      - { from: pairformer, to: diffusion, track: single }
+      - { from: pairformer, to: confidence, track: pair }
+      - { from: pairformer, to: confidence, track: single }
+      - { from: diffusion, to: confidence }
+      - { from: pairformer, to: msa, recycle: true, label: Recycling }
+      - { from: diffusion, to: diffusion, recycle: true, label: Diffusion iterations }
+  - id: swarm_bars
+    title: Benchmark accuracy with replicate overlays
+    plot:
+      kind: bar
+      width: 260
+      height: 215
+      yLabel: Success (%)
+      yDomain: [0, 100]
+      showValues: false
+      bars:
+        - label: AF3
+          value: 76.4
+          error: 4.1
+          role: accent
+          highlight: true
+          points: [72.1, 74.8, 76.0, 77.4, 78.9, 81.2, 75.2]
+        - label: Vina
+          value: 52.3
+          error: 4.8
+          role: neutral
+          points: [46.5, 49.8, 52.1, 54.4, 57.9, 53.0]
+        - label: RFAA
+          value: 42.0
+          error: 4.5
+          role: neutral
+          points: [38.2, 40.5, 41.9, 43.4, 46.8, 41.2]
+      significance:
+        - { from: AF3, to: Vina, label: "***" }
+        - { from: AF3, to: RFAA, label: "**" }
+  - id: corr_heat
+    title: Cross-region structural correlation matrix
+    plot:
+      kind: heatmap
+      width: 295
+      height: 215
+      triangle: lower
+      palette: diverging
+      valueDomain: [-1, 1]
+      colorbarLabel: Pearson r
+      rows: [Isocortex, Hippocampus, Thalamus, Striatum, Cerebellum]
+      cols: [Isocortex, Hippocampus, Thalamus, Striatum, Cerebellum]
+      values:
+        - [1.0, null, null, null, null]
+        - [0.74, 1.0, null, null, null]
+        - [-0.52, 0.41, 1.0, null, null]
+        - [0.18, -0.78, 0.56, 1.0, null]
+        - [-0.26, 0.09, -0.61, 0.82, 1.0]
+      cellLabels:
+        - ["", "", "", "", ""]
+        - ["***", "", "", "", ""]
+        - ["**", "*", "", "", ""]
+        - ["", "***", "**", "", ""]
+        - ["", "", "**", "***", ""]
+  - id: direct_curves
+    title: Forecast error across lead times
+    plot:
+      kind: line
+      width: 295
+      height: 215
+      xLabel: Lead time (d)
+      yLabel: RMSE
+      yDomain: [1, 4.2]
+      directLabels: true
+      series:
+        - name: IFS HRES
+          points:
+            - { x: 1, y: 1.55 }
+            - { x: 3, y: 2.25 }
+            - { x: 5, y: 2.95 }
+            - { x: 10, y: 4.02 }
+        - name: Pangu-Weather
+          points:
+            - { x: 1, y: 1.32 }
+            - { x: 3, y: 1.84 }
+            - { x: 5, y: 2.34 }
+            - { x: 10, y: 3.12 }
+        - name: GraphCast
+          points:
+            - { x: 1, y: 1.22 }
+            - { x: 3, y: 1.72 }
+            - { x: 5, y: 2.22 }
+            - { x: 10, y: 3.04 }
+        - name: Aurora (Ours)
+          points:
+            - { x: 1, y: 1.04 }
+            - { x: 3, y: 1.52 }
+            - { x: 5, y: 2.02 }
+            - { x: 10, y: 2.92 }

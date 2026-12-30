@@ -1,0 +1,195 @@
+system: systems-blueprint
+widthMode: double-col
+panelLayout:
+  columns: 2
+  gap: 24
+panels:
+  - id: pools
+    title: Disaggregated Serving & Cross-Node KVCache Pool
+    colSpan: 2
+    direction: LR
+    wireLegend:
+      - { label: Local PCIe/NVLink, style: solid, color: "#000000" }
+      - { label: RDMA KV Transfer, style: dashed, color: "#647687" }
+    groups:
+      - id: node0
+        label: Prefill Node 0
+        role: neutral
+        style: solid
+        variant: enclosure
+        direction: TB
+      - id: node1
+        label: Prefill Node 1
+        role: neutral
+        style: solid
+        variant: enclosure
+        direction: TB
+      - id: node2
+        label: Decoding Node 0
+        role: neutral
+        style: solid
+        variant: enclosure
+        direction: TB
+        cascade: true
+      - id: prefill_pool
+        label: Prefill GPU Pool
+        role: encoder
+        variant: pool
+        spanNodes: [gpu0, gpu1]
+      - id: decode_pool
+        label: Decoding Pool
+        role: decoder
+        variant: pool
+        spanNodes: [gpu2]
+      - id: kv_pool
+        label: Distributed KVCache Pool
+        role: memory
+        variant: pool
+        spanNodes: [dram0, dram1, dram2]
+    nodes:
+      - id: gpu0
+        label: GPU / VRAM
+        sublabel: 8x H800
+        role: encoder
+        group: node0
+      - id: dram0
+        label: DRAM / SSD
+        sublabel: 2 TB KV
+        role: neutral
+        group: node0
+      - id: gpu1
+        label: GPU / VRAM
+        sublabel: 8x H800
+        role: encoder
+        group: node1
+      - id: dram1
+        label: DRAM / SSD
+        sublabel: 2 TB KV
+        role: neutral
+        group: node1
+      - id: gpu2
+        label: GPU / VRAM
+        sublabel: 8x H800
+        role: decoder
+        group: node2
+      - id: dram2
+        label: DRAM / SSD
+        sublabel: 2 TB KV
+        role: neutral
+        group: node2
+    edges:
+      - { from: gpu0, to: dram0, step: 1 }
+      - { from: dram0, to: dram1, style: dashed, label: RDMA }
+      - { from: dram1, to: dram2, style: dashed, label: KV Transfer }
+      - { from: dram2, to: gpu2, step: 2 }
+  - id: schedule
+    title: 1F1B Pipeline Execution Schedule
+    plot:
+      kind: timeline
+      width: 450
+      height: 250
+      xLabel: Time (ms)
+      lanes:
+        - "Stage 0 (GPU 0)"
+        - "Stage 1 (GPU 1)"
+        - "Stage 2 (GPU 2)"
+        - "Stage 3 (GPU 3)"
+      blocks:
+        - { lane: 0, start: 0, end: 2, label: F0, phase: forward }
+        - { lane: 0, start: 2, end: 4, label: F1, phase: forward }
+        - { lane: 0, start: 4, end: 6, label: F2, phase: forward }
+        - { lane: 0, start: 6, end: 8, label: F3, phase: forward }
+        - { lane: 0, start: 8, end: 11, label: B0, phase: backward }
+        - { lane: 0, start: 11, end: 12, label: AG, phase: comm }
+        - { lane: 0, start: 12, end: 15, label: B1, phase: backward }
+        - { lane: 0, start: 15, end: 18, label: B2, phase: backward }
+        - { lane: 0, start: 18, end: 21, label: B3, phase: backward }
+        - { lane: 1, start: 0, end: 2, label: Bubble, phase: bubble, hatched: true }
+        - { lane: 1, start: 2, end: 4, label: F0, phase: forward }
+        - { lane: 1, start: 4, end: 6, label: F1, phase: forward }
+        - { lane: 1, start: 6, end: 8, label: F2, phase: forward }
+        - { lane: 1, start: 8, end: 11, label: B0, phase: backward }
+        - { lane: 1, start: 11, end: 13, label: F3, phase: forward }
+        - { lane: 1, start: 13, end: 16, label: B1, phase: backward }
+        - { lane: 1, start: 16, end: 19, label: B2, phase: backward }
+        - { lane: 1, start: 19, end: 21, phase: bubble, hatched: true }
+        - { lane: 2, start: 0, end: 4, label: Bubble, phase: bubble, hatched: true }
+        - { lane: 2, start: 4, end: 6, label: F0, phase: forward }
+        - { lane: 2, start: 6, end: 8, label: F1, phase: forward }
+        - { lane: 2, start: 8, end: 11, label: B0, phase: backward }
+        - { lane: 2, start: 11, end: 13, label: F2, phase: forward }
+        - { lane: 2, start: 13, end: 16, label: B1, phase: backward }
+        - { lane: 2, start: 16, end: 18, label: "...", phase: custom, dashed: true }
+        - { lane: 2, start: 18, end: 21, label: B2, phase: backward }
+        - { lane: 3, start: 0, end: 6, label: Bubble, phase: bubble, hatched: true }
+        - { lane: 3, start: 6, end: 8, label: F0, phase: forward }
+        - { lane: 3, start: 8, end: 11, label: B0, phase: backward }
+        - { lane: 3, start: 11, end: 13, label: F1, phase: forward }
+        - { lane: 3, start: 13, end: 16, label: B1, phase: backward }
+        - { lane: 3, start: 16, end: 19, label: B2, phase: backward }
+        - { lane: 3, start: 19, end: 21, label: AR, phase: comm }
+      markers:
+        - { at: 8, label: Steady State, style: dashed, color: "#CC0000" }
+        - { at: 21, label: Step Sync, style: dotted, color: "#2D75B6" }
+      dependencies:
+        - { fromLane: 0, fromTime: 2, toLane: 1, toTime: 2, style: dashed }
+        - { fromLane: 1, fromTime: 4, toLane: 2, toTime: 4, style: dashed }
+        - { fromLane: 2, fromTime: 6, toLane: 3, toTime: 6, style: dashed }
+        - { fromLane: 3, fromTime: 11, toLane: 2, toTime: 11, style: dashed }
+  - id: tail_latency
+    title: Tail Latency & GPU Utilization
+    plot:
+      kind: line
+      width: 450
+      height: 250
+      xLabel: Request Arrival Rate (req/s)
+      yLabel: P99 TTFT Latency (ms)
+      yDomain: [0, 500]
+      y2Label: GPU Utilization (%)
+      y2Domain: [0, 100]
+      legend: top
+      inset:
+        xDomain: [40, 75]
+        yDomain: [40, 140]
+        position: tl
+        widthRatio: 0.40
+        heightRatio: 0.42
+        label: "Zoom: 40–75 req/s"
+      series:
+        - name: Baseline (vLLM)
+          role: input
+          marker: circle
+          style: solid
+          points:
+            - { x: 10, y: 45 }
+            - { x: 30, y: 62 }
+            - { x: 45, y: 81 }
+            - { x: 55, y: 104 }
+            - { x: 65, y: 132 }
+            - { x: 75, y: 210 }
+            - { x: 90, y: 440 }
+        - name: Disagg. Pool (Ours)
+          role: encoder
+          marker: square
+          style: dashed
+          points:
+            - { x: 10, y: 42 }
+            - { x: 30, y: 50 }
+            - { x: 45, y: 57 }
+            - { x: 55, y: 66 }
+            - { x: 65, y: 78 }
+            - { x: 75, y: 96 }
+            - { x: 90, y: 165 }
+        - name: GPU Util (%) [Right]
+          role: loss
+          yAxis: right
+          marker: triangle
+          style: dashed
+          points:
+            - { x: 10, y: 22 }
+            - { x: 30, y: 48 }
+            - { x: 45, y: 64 }
+            - { x: 55, y: 75 }
+            - { x: 65, y: 84 }
+            - { x: 75, y: 91 }
+            - { x: 90, y: 97 }

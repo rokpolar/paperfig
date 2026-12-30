@@ -13,6 +13,7 @@ export const NodePrimitiveKindSchema = z.enum([
   'token-grid',
   'trapezoid',
   'trapezoid-up',
+  'tensor-cube',
   'strata',
   'table',
   'matrix-patch',
@@ -174,6 +175,7 @@ export const NodeSpecSchema = z.object({
   cascade: z.boolean().optional(),
   weight: z.number().positive().optional(),
   glyph: z.enum(['matrix', 'strip', 'drum', 'none']).optional(),
+  spanGroups: z.array(z.string().min(1)).optional(),
 });
 export type NodeSpec = z.infer<typeof NodeSpecSchema>;
 
@@ -191,6 +193,8 @@ export const GroupSpecSchema = z.object({
   variant: z.enum(['stack', 'column', 'zone', 'enclosure', 'pool', 'slab']).optional(),
   tierBreak: z.boolean().optional(),
   cascade: z.boolean().optional(),
+  zoomFrom: z.string().min(1).optional(),
+  spanNodes: z.array(z.string().min(1)).optional(),
 });
 export type GroupSpec = z.infer<typeof GroupSpecSchema>;
 
@@ -234,9 +238,21 @@ const plotOptions = {
   xUnit: z.string().optional(),
   yUnit: z.string().optional(),
   yFormat: z.string().optional(),
+  y2Label: z.string().optional(),
+  y2Domain: pair.optional(),
+  y2Unit: z.string().optional(),
   grid: z.boolean().optional(),
   showValues: z.boolean().optional(),
+  directLabels: z.boolean().optional(),
   legend: z.enum(['top', 'right', 'inside-tr', 'inside-tl', 'inside-br', 'inside-bl', 'none']).optional(),
+  inset: z.object({
+    xDomain: pair,
+    yDomain: pair,
+    position: z.enum(['tr', 'tl', 'br', 'bl']).optional().default('tr'),
+    widthRatio: z.number().min(0.18).max(0.55).optional().default(0.38),
+    heightRatio: z.number().min(0.18).max(0.55).optional().default(0.38),
+    label: z.string().optional(),
+  }).optional(),
   baseline: z.object({
     value: finite, label: z.string().optional(),
     axis: z.enum(['x', 'y']).default('y'),
@@ -259,6 +275,7 @@ const pointSeries = z.array(z.object({
   style: EdgeStyleSchema.optional(),
   marker: z.enum(['circle', 'square', 'triangle', 'diamond', 'none']).optional(),
   connect: z.boolean().optional(),
+  yAxis: z.enum(['left', 'right']).optional().default('left'),
   points: z.array(z.object({
     x: coordinate, y: finite, error: finite.nonnegative().optional(),
     band: pair.optional(), label: z.string().optional(),
@@ -266,12 +283,15 @@ const pointSeries = z.array(z.object({
   })).nonempty(),
 })).nonempty();
 
+const laneRef = z.union([z.number().int().nonnegative(), z.string().min(1)]);
+
 export const PlotSpecSchema = z.discriminatedUnion('kind', [
   z.object({
     ...plotOptions, kind: z.literal('bar'),
     bars: z.array(z.object({
       ...emphasis, label: z.string(), value: finite, error: finite.nonnegative().optional(),
       valueLabel: z.string().optional(),
+      points: z.array(finite).optional(),
     })).nonempty(),
   }),
   z.object({
@@ -280,10 +300,52 @@ export const PlotSpecSchema = z.discriminatedUnion('kind', [
     series: z.array(z.object({
       ...emphasis, name: z.string(), values: z.array(finite),
       errors: z.array(finite.nonnegative()).optional(),
+      points: z.array(z.array(finite)).optional(),
     })).nonempty(),
   }),
   z.object({ ...plotOptions, kind: z.literal('line'), series: pointSeries }),
   z.object({ ...plotOptions, kind: z.literal('scatter'), series: pointSeries }),
+  z.object({
+    ...plotOptions,
+    kind: z.literal('timeline'),
+    lanes: z.array(z.string().min(1)).nonempty(),
+    blocks: z.array(z.object({
+      lane: laneRef,
+      start: finite,
+      end: finite,
+      label: z.string().optional(),
+      phase: z.enum(['forward', 'backward', 'comm', 'bubble', 'prefill', 'decode', 'custom']).optional(),
+      role: SemanticRoleSchema.optional(),
+      color: ColorSchema.optional(),
+      hatched: z.boolean().optional(),
+      dashed: z.boolean().optional(),
+    })).nonempty(),
+    markers: z.array(z.object({
+      at: finite,
+      label: z.string().optional(),
+      style: EdgeStyleSchema.optional().default('dashed'),
+      color: ColorSchema.optional(),
+    })).optional(),
+    dependencies: z.array(z.object({
+      fromLane: laneRef,
+      fromTime: finite,
+      toLane: laneRef,
+      toTime: finite,
+      style: EdgeStyleSchema.optional().default('dashed'),
+    })).optional(),
+  }),
+  z.object({
+    ...plotOptions,
+    kind: z.literal('heatmap'),
+    rows: z.array(z.string()).nonempty(),
+    cols: z.array(z.string()).nonempty(),
+    values: z.array(z.array(finite.nullable())).nonempty(),
+    cellLabels: z.array(z.array(z.string().optional())).optional(),
+    triangle: z.enum(['full', 'lower', 'upper']).optional().default('full'),
+    palette: z.enum(['diverging', 'sequential', 'viridis']).optional().default('diverging'),
+    valueDomain: pair.optional(),
+    colorbarLabel: z.string().optional(),
+  }),
 ]).superRefine((p, ctx) => {
   const issue = (message: string) => ctx.addIssue({ code: 'custom', message });
   function check(axis: 'x' | 'y', value: number | string) {
@@ -296,6 +358,13 @@ export const PlotSpecSchema = z.discriminatedUnion('kind', [
     if (domain[0] >= domain[1]) issue(`${axis}Domain must be increasing`);
     check(axis, domain[0]);
   }
+  if (p.y2Domain && p.y2Domain[0] >= p.y2Domain[1]) {
+    issue('y2Domain must be increasing');
+  }
+  if (p.inset) {
+    if (p.inset.xDomain[0] >= p.inset.xDomain[1]) issue('inset.xDomain must be increasing');
+    if (p.inset.yDomain[0] >= p.inset.yDomain[1]) issue('inset.yDomain must be increasing');
+  }
   if (p.baseline) check(p.baseline.axis, p.baseline.value);
   if (p.kind === 'bar') {
     for (const bar of p.bars) check('y', bar.value - (bar.error ?? 0));
@@ -303,7 +372,26 @@ export const PlotSpecSchema = z.discriminatedUnion('kind', [
     for (const s of p.series) {
       if (s.values.length !== p.categories.length || (s.errors && s.errors.length !== p.categories.length))
         issue('Series values and errors must match categories length');
+      if (s.points && s.points.length !== p.categories.length)
+        issue('Series points must match categories length');
       s.values.forEach((v, i) => check('y', v - (s.errors?.[i] ?? 0)));
+    }
+  } else if (p.kind === 'timeline') {
+    for (const blk of p.blocks) {
+      if (blk.end <= blk.start) issue('Timeline block end must be greater than start');
+      if (typeof blk.lane === 'number' && blk.lane >= p.lanes.length) {
+        issue(`Timeline lane index ${blk.lane} out of range`);
+      } else if (typeof blk.lane === 'string' && !p.lanes.includes(blk.lane)) {
+        issue(`Timeline lane "${blk.lane}" not found in lanes`);
+      }
+    }
+  } else if (p.kind === 'heatmap') {
+    if (p.values.length !== p.rows.length) issue('Heatmap values rows must match rows length');
+    for (const row of p.values) {
+      if (row.length !== p.cols.length) issue('Heatmap values columns must match cols length');
+    }
+    if (p.valueDomain && p.valueDomain[0] >= p.valueDomain[1]) {
+      issue('Heatmap valueDomain must be increasing');
     }
   } else {
     for (const s of p.series) for (const pt of s.points) {
@@ -322,7 +410,7 @@ export const PlotSpecSchema = z.discriminatedUnion('kind', [
 }).transform(p => ({
   ...p,
   showValues: p.showValues ?? (p.kind === 'bar'),
-  legend: p.legend ?? (p.kind !== 'bar' && p.series.length > 1 ? 'top' as const : 'none' as const),
+  legend: p.legend ?? ((p.kind === 'grouped-bar' || p.kind === 'line' || p.kind === 'scatter') && p.series.length > 1 && !p.directLabels ? 'top' as const : 'none' as const),
 }));
 export type PlotSpec = z.infer<typeof PlotSpecSchema>;
 

@@ -76,7 +76,21 @@ function normalizePlot(plot: PlotSpec, audit: Audit): PlotSpec {
     p.showValues = false;
     audit.note('Omitted printed bar values');
   }
-  if (p.kind === 'line' || p.kind === 'scatter') {
+  if (p.directLabels && p.kind === 'line') {
+    if (p.legend !== 'none') { p.legend = 'none'; audit.note('Replaced legend with direct curve labels'); }
+  } else if (p.directLabels && (p.kind === 'grouped-bar' || p.kind === 'scatter') && p.series.length > 1 && p.legend === 'none') {
+    p.legend = 'top';
+    audit.note('Kept legend: direct labels need line endpoints');
+  }
+  if (p.yScale === 'log') {
+    const dots = p.kind === 'bar' ? p.bars.flatMap((b) => b.points ?? [])
+      : p.kind === 'grouped-bar' ? p.series.flatMap((s) => (s.points ?? []).flat()) : [];
+    if (dots.some((v) => v <= 0)) audit.violations.push('Replicate points must be positive on a log scale.');
+  }
+  if (p.kind === 'timeline') {
+    audit.suggestions.push('Timelines render in a minimal style here; use the systems-blueprint system for dense schedules.');
+  }
+  if (p.kind !== 'bar' && p.kind !== 'grouped-bar') {
     if (p.significance?.length) audit.violations.push('Significance brackets are only supported on bar and grouped-bar plots.');
   } else {
     const names = p.kind === 'bar' ? p.bars.map((b) => b.label) : p.categories;

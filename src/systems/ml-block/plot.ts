@@ -1,7 +1,7 @@
 /** Seaborn / Matplotlib style plot engine: darkgrid by default, despined white when grid is false. */
 import { fmt, measureRichLine, renderRichLineSvg } from '../../core/math';
 import type { PlotSpec, SemanticRole } from '../../core/schema';
-import { FONT, PLOT_PALETTE, TEXT } from './tokens';
+import { FONT, PLOT_PALETTE, TEXT, safeColor } from './tokens';
 
 const AXIS_INK = '#262626';
 const TICK = 11;
@@ -68,7 +68,147 @@ const marker = (kind: string, x: number, y: number, r: number, fill: string) => 
   return `<circle cx="${fmt(x)}" cy="${fmt(y)}" r="${fmt(r)}" ${attrs}/>`;
 };
 
-export function layoutPlot(p: PlotSpec): { width: number; height: number; body: string } {
+type TimelineSpec = Extract<PlotSpec, { kind: 'timeline' }>;
+type HeatmapSpec = Extract<PlotSpec, { kind: 'heatmap' }>;
+interface PlotResult { width: number; height: number; body: string }
+
+const AXIS_TITLE = 12;
+const sideTitle = (s: string, y: number) => `<g transform="translate(12, ${fmt(y)}) rotate(-90)">${text(s, 0, 0, AXIS_TITLE)}</g>`;
+
+const PHASE_COLOR: Record<string, string> = {
+  forward: PLOT_PALETTE[0], backward: PLOT_PALETTE[1], comm: PLOT_PALETTE[4], bubble: '#D9D9E0',
+  prefill: PLOT_PALETTE[2], decode: PLOT_PALETTE[0], custom: '#8C8C8C',
+};
+
+/** Compact Gantt: one darkgrid row per lane. */
+function layoutTimeline(p: TimelineSpec): PlotResult {
+  const ROW = 30;
+  const laneW = Math.max(...p.lanes.map((l) => width(l)));
+  const x0 = laneW + 16 + (p.yLabel ? 20 : 0);
+  const y0 = 14 + (p.markers?.some((m) => m.label) ? 14 : 0);
+  const areaW = p.width ?? 380;
+  const areaH = p.height ?? p.lanes.length * ROW;
+  const row = areaH / p.lanes.length;
+  const laneY = (lane: number | string) => y0 + row * ((typeof lane === 'number' ? lane : p.lanes.indexOf(lane)) + 0.5);
+  const markers = p.markers ?? [];
+  const deps = p.dependencies ?? [];
+  const times = [...p.blocks.flatMap((b) => [b.start, b.end]), ...markers.map((m) => m.at), ...deps.flatMap((d) => [d.fromTime, d.toTime])];
+  const t = makeScale(times, false, p.xDomain ?? [Math.min(0, ...times), Math.max(...times)], x0, x0 + areaW, false);
+  const at = (v: number) => t.map(Math.max(t.min, Math.min(t.max, v)));
+  const tick = formatter(undefined, p.xUnit);
+  const out: string[] = [];
+  const path = (d: string, color: string, w: number, dash = '') =>
+    `<path d="${d}" fill="none" stroke="${color}" stroke-width="${w}"${dash ? ` stroke-dasharray="${dash}"` : ''}/>`;
+  const dashOf = (style: string) => (style === 'dotted' ? '2 3' : style === 'dashed' ? '5 3' : '');
+
+  if (p.grid !== false) out.push(`<rect x="${fmt(x0)}" y="${fmt(y0)}" width="${fmt(areaW)}" height="${fmt(areaH)}" fill="#EFEFF4"/>`);
+  else out.push(path(`M ${fmt(x0)} ${fmt(y0)} V ${fmt(y0 + areaH)} H ${fmt(x0 + areaW)}`, AXIS_INK, 0.9));
+  for (const v of t.ticks) {
+    if (p.grid !== false) out.push(path(`M ${fmt(t.map(v))} ${fmt(y0)} V ${fmt(y0 + areaH)}`, '#FFFFFF', 0.9));
+    out.push(text(tick(v), t.map(v), y0 + areaH + 12));
+  }
+  p.lanes.forEach((l, i) => out.push(text(l, x0 - 8 - width(l), laneY(i), TICK, 'left')));
+  for (const b of p.blocks) {
+    const [a, w] = [at(b.start), at(b.end) - at(b.start)];
+    const h = row * 0.64;
+    if (w <= 0) continue;
+    const quiet = b.hatched || b.phase === 'bubble';
+    const color = safeColor(b.color) ?? (b.role && roleColor[b.role]) ?? PHASE_COLOR[b.phase ?? 'forward'];
+    const outline = b.dashed ? `stroke="${AXIS_INK}" stroke-width="0.9" stroke-dasharray="4 3"` : 'stroke="#FFFFFF" stroke-width="0.8"';
+    out.push(`<rect x="${fmt(a)}" y="${fmt(laneY(b.lane) - h / 2)}" width="${fmt(w)}" height="${fmt(h)}" fill="${color}"${quiet ? ' fill-opacity="0.45"' : ''} ${outline}/>`);
+    if (b.label && width(b.label, 10) <= w - 4) out.push(text(b.label, a + w / 2, laneY(b.lane), 10, 'center', 400, quiet || b.color ? TEXT : '#FFFFFF'));
+  }
+  for (const d of deps) out.push(path(`M ${fmt(at(d.fromTime))} ${fmt(laneY(d.fromLane))} L ${fmt(at(d.toTime))} ${fmt(laneY(d.toLane))}`, AXIS_INK, 1, dashOf(d.style)));
+  for (const m of markers) {
+    out.push(path(`M ${fmt(at(m.at))} ${fmt(y0 - 4)} V ${fmt(y0 + areaH)}`, safeColor(m.color) ?? PLOT_PALETTE[3], 1.2, dashOf(m.style)));
+    if (m.label) out.push(text(m.label, Math.max(width(m.label) / 2, at(m.at)), y0 - 12));
+  }
+  const W = Math.max(x0 + areaW + 16, ...markers.map((m) => at(m.at) + width(m.label ?? '') / 2 + 4));
+  const H = y0 + areaH + 26 + (p.xLabel ? 20 : 0);
+  if (p.xLabel) out.push(text(p.xLabel, x0 + areaW / 2, H - 11, AXIS_TITLE));
+  if (p.yLabel) out.push(sideTitle(p.yLabel, y0 + areaH / 2));
+  return { width: Math.ceil(W), height: Math.ceil(H), body: out.join('\n') };
+}
+
+const RAMPS = {
+  diverging: ['#3B4CC0', '#8DB0FE', '#DDDDDD', '#F4987A', '#B40426'],
+  sequential: ['#F7FBFF', '#C6DBEF', '#6BAED6', '#2171B5', '#08306B'],
+  viridis: ['#440154', '#3B528B', '#21918C', '#5EC962', '#FDE725'],
+} as const;
+
+function rampColor(stops: readonly string[], f: number): { fill: string; dark: boolean } {
+  const pos = Math.max(0, Math.min(1, f)) * (stops.length - 1);
+  const k = Math.min(stops.length - 2, Math.floor(pos));
+  const channels = [1, 3, 5].map((i) => {
+    const [a, b] = [stops[k], stops[k + 1]].map((c) => parseInt(c.slice(i, i + 2), 16));
+    return Math.round(a + (b - a) * (pos - k));
+  });
+  const luminance = (0.299 * channels[0] + 0.587 * channels[1] + 0.114 * channels[2]) / 255;
+  return { fill: `#${channels.map((c) => c.toString(16).padStart(2, '0')).join('')}`, dark: luminance < 0.55 };
+}
+
+/** seaborn.heatmap look: white cell seams, optional annotations, slim colorbar. */
+function layoutHeatmap(p: HeatmapSpec): PlotResult {
+  const [nr, nc] = [p.rows.length, p.cols.length];
+  const fmtV = formatter(p.yFormat, p.yUnit);
+  const shown = (r: number, c: number) => p.triangle === 'full' || (p.triangle === 'lower' ? c <= r : c >= r);
+  const label = (r: number, c: number) => p.cellLabels?.[r]?.[c] ?? (p.showValues && p.values[r][c] !== null ? fmtV(p.values[r][c]!) : '');
+  const finite = p.values.flat().filter((v): v is number => v !== null);
+  const peak = Math.max(1e-9, ...finite.map(Math.abs));
+  const signed = p.palette === 'diverging' && finite.some((v) => v < 0);
+  let [lo, hi] = p.valueDomain ?? (signed ? [-peak, peak] : finite.length ? [Math.min(...finite), Math.max(...finite)] : [0, 1]);
+  if (hi <= lo) [lo, hi] = [lo - 0.5, lo + 0.5];
+
+  const labelW = Math.max(0, ...p.values.flatMap((row, r) => row.map((_, c) => (label(r, c) ? width(label(r, c), 10) : 0))));
+  const cell = Math.max(28, labelW + 8);
+  const areaW = p.width ?? nc * cell;
+  const areaH = p.height ?? nr * Math.min(cell, 36);
+  const [cw, ch] = [areaW / nc, areaH / nr];
+  const x0 = Math.max(...p.rows.map((l) => width(l))) + 14 + (p.yLabel ? 20 : 0);
+  const y0 = 12;
+  const turned = Math.max(...p.cols.map((c) => width(c))) > cw - 4;
+  const colH = turned ? Math.max(...p.cols.map((c) => width(c))) + 10 : 20;
+  const out: string[] = [];
+  p.values.forEach((row, r) => row.forEach((v, c) => {
+    if (!shown(r, c)) return;
+    const paint = v === null ? { fill: '#EFEFF4', dark: false } : rampColor(RAMPS[p.palette], (v - lo) / (hi - lo));
+    out.push(`<rect x="${fmt(x0 + c * cw)}" y="${fmt(y0 + r * ch)}" width="${fmt(cw)}" height="${fmt(ch)}" fill="${paint.fill}" stroke="#FFFFFF" stroke-width="0.8"/>`);
+    const s = label(r, c);
+    if (s && width(s, 10) <= cw) out.push(text(s, x0 + (c + 0.5) * cw, y0 + (r + 0.5) * ch, 10, 'center', 400, paint.dark ? '#FFFFFF' : TEXT));
+  }));
+  p.rows.forEach((l, r) => out.push(text(l, x0 - 7 - width(l), y0 + (r + 0.5) * ch, TICK, 'left')));
+  p.cols.forEach((l, c) => {
+    const x = x0 + (c + 0.5) * cw;
+    out.push(turned
+      ? `<g transform="translate(${fmt(x)}, ${fmt(y0 + areaH + 6 + width(l) / 2)}) rotate(-90)">${text(l, 0, 0)}</g>`
+      : text(l, x, y0 + areaH + 12));
+  });
+
+  const bx = x0 + areaW + 14;
+  const STEPS = 32;
+  for (let k = 0; k < STEPS; k++) {
+    // Overlap neighbours slightly so no seams show between the steps.
+    const y = y0 + (areaH * k) / STEPS;
+    out.push(`<rect x="${fmt(bx)}" y="${fmt(y)}" width="10" height="${fmt(Math.min(areaH / STEPS + 0.6, y0 + areaH - y))}" fill="${rampColor(RAMPS[p.palette], 1 - k / (STEPS - 1)).fill}" stroke="none"/>`);
+  }
+  const bar = makeScale([], false, [lo, hi], y0 + areaH, y0, false);
+  for (const v of bar.ticks) out.push(text(fmtV(v), bx + 15, bar.map(v), 10, 'left'));
+  const tickW = Math.max(0, ...bar.ticks.map((v) => width(fmtV(v), 10)));
+  if (p.colorbarLabel) out.push(`<g transform="translate(${fmt(bx + 26 + tickW)}, ${fmt(y0 + areaH / 2)}) rotate(-90)">${text(p.colorbarLabel, 0, 0)}</g>`);
+  const W = bx + 15 + tickW + 6 + (p.colorbarLabel ? 16 : 0);
+  // Rotated titles may be longer than a small matrix is tall.
+  const long = Math.max(p.colorbarLabel ? width(p.colorbarLabel) : 0, p.yLabel ? width(p.yLabel, AXIS_TITLE) : 0);
+  const spill = Math.max(0, long / 2 - areaH / 2 - y0);
+  const H = Math.max(y0 + areaH + colH + (p.xLabel ? 20 : 0), y0 + areaH / 2 + long / 2);
+  if (p.xLabel) out.push(text(p.xLabel, x0 + areaW / 2, y0 + areaH + colH + 8, AXIS_TITLE));
+  if (p.yLabel) out.push(sideTitle(p.yLabel, y0 + areaH / 2));
+  const body = out.join('\n');
+  return { width: Math.ceil(W), height: Math.ceil(H + spill), body: spill ? `<g transform="translate(0, ${fmt(spill)})">${body}</g>` : body };
+}
+
+export function layoutPlot(p: PlotSpec): PlotResult {
+  if (p.kind === 'timeline') return layoutTimeline(p);
+  if (p.kind === 'heatmap') return layoutHeatmap(p);
   const isBar = p.kind === 'bar' || p.kind === 'grouped-bar';
   const horizontal = isBar && p.orientation === 'horizontal';
   const dark = p.grid !== false;

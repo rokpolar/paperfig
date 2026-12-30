@@ -1,9 +1,9 @@
 import type { DiagramLayout, PositionedEdge, PositionedGroup, PositionedNode } from '../../core/schema';
 import { escapeXml, fmt, measureRichLine, renderRichLineSvg } from '../../core/math';
 import type { SystemRenderOptions } from '../types';
-import { glyphOf, glyphSize, type NatureData, type Pt } from './layout';
+import { glyphOf, glyphSize, type NatureData, type Pt, type RecyclePill } from './layout';
 import { renderNaturePlot, type NaturePlotData } from './plot';
-import { BEND_R, FONT, GLYPH, HAIR_W, HAIRLINE, INK, MATRIX_CELLS, ROLE_FILL, SIZE, STRIP_CELLS, TEXT, WIRE_W } from './tokens';
+import { BEND_R, FONT, GLYPH, HAIR_W, HAIRLINE, HIGHWAY_BEND_R, INK, MATRIX_CELLS, PILL_INK, ROLE_FILL, SIZE, STRIP_CELLS, TEXT, WIRE_W } from './tokens';
 
 const text = (s: string, x: number, y: number, size: number, fill = TEXT, weight = 400, align: 'center' | 'left' = 'center') =>
   renderRichLineSvg(s, x, y, { fontSize: size, fontFamily: FONT, fontWeight: weight, fill, align });
@@ -77,20 +77,41 @@ function renderNode(n: PositionedNode, data: NatureData): string {
   return out.join('');
 }
 
-function renderGroup(g: PositionedGroup): string {
+function renderGroup(g: PositionedGroup, at?: { x: number; masked: boolean }): string {
   const dash = g.spec.style === 'dashed' ? ' stroke-dasharray="4 3"' : '';
   const box = rect(g.x, g.y, g.width, g.height, g.spec.style === 'subtle' ? '#FAFBFB' : 'none',
     ` stroke="#78716C" stroke-width="${HAIR_W}" rx="0"${dash}`);
   const label = [g.spec.label, g.spec.repeat].filter(Boolean).join(' ');
+  if (at) return box; // Caption is painted above the wires, see renderGroupLabel.
   return box + (label ? text(label, g.x + 8, g.y + 10, SIZE.sub, TEXT, 400, 'left') : '');
 }
 
-function roundedPath(pts: Pt[]): string {
+function renderGroupLabel(g: PositionedGroup, at: { x: number; masked: boolean }): string {
+  const label = [g.spec.label, g.spec.repeat].filter(Boolean).join(' ');
+  if (!label) return '';
+  const mask = at.masked
+    ? rect(at.x - 3, g.y + 3, measureRichLine(label, SIZE.sub).width + 6, 14, g.spec.style === 'subtle' ? '#FAFBFB' : '#FFFFFF')
+    : '';
+  return mask + text(label, at.x, g.y + 10, SIZE.sub, TEXT, 400, 'left');
+}
+
+/** Recycling return pill: subtle slate capsule with a drawn arrow pointing along the return flow. */
+function renderPill(b: { x: number; y: number; width: number; height: number }, pill: RecyclePill): string {
+  const cy = b.y + b.height / 2, ax = b.x + 14;
+  const { ux, uy } = pill;
+  const tip = { x: ax + ux * 5, y: cy + uy * 5 };
+  const wing = (s: number) => `${fmt(tip.x - ux * 3.2 - uy * 2.4 * s)} ${fmt(tip.y - uy * 3.2 + ux * 2.4 * s)}`;
+  return rect(b.x, b.y, b.width, b.height, '#E8F1F5', ' stroke="#76A5AF" stroke-width="0.7" rx="8"')
+    + `<path d="M${fmt(ax - ux * 5)} ${fmt(cy - uy * 5)}L${fmt(tip.x)} ${fmt(tip.y)}M${wing(1)}L${fmt(tip.x)} ${fmt(tip.y)}L${wing(-1)}" fill="none" stroke="${PILL_INK}" stroke-width="0.9"/>`
+    + text(pill.text, b.x + 23, cy, SIZE.edge, PILL_INK, 400, 'left');
+}
+
+function roundedPath(pts: Pt[], bend = BEND_R): string {
   let d = `M${fmt(pts[0].x)} ${fmt(pts[0].y)}`;
   for (let i = 1; i < pts.length - 1; i++) {
     const a = pts[i - 1], b = pts[i], c = pts[i + 1];
     const la = Math.hypot(b.x - a.x, b.y - a.y), lc = Math.hypot(c.x - b.x, c.y - b.y);
-    const r = Math.min(BEND_R, la / 2, lc / 2);
+    const r = Math.min(bend, la / 2, lc / 2);
     if (r < 0.5) { d += `L${fmt(b.x)} ${fmt(b.y)}`; continue; }
     d += `L${fmt(b.x - ((b.x - a.x) / la) * r)} ${fmt(b.y - ((b.y - a.y) / la) * r)}`;
     d += `Q${fmt(b.x)} ${fmt(b.y)} ${fmt(b.x + ((c.x - b.x) / lc) * r)} ${fmt(b.y + ((c.y - b.y) / lc) * r)}`;
@@ -106,7 +127,7 @@ function inlineHead(tip: Pt, from: Pt, color: string): string {
   return `<path d="M${fmt(tip.x)} ${fmt(tip.y)}L${fmt(bx - uy * 2.8)} ${fmt(by + ux * 2.8)}L${fmt(bx + uy * 2.8)} ${fmt(by - ux * 2.8)}Z" fill="${color}" stroke="none"/>`;
 }
 
-function renderEdge(e: PositionedEdge, color: string, marker: ((c: string) => string) | undefined): string {
+function renderEdge(e: PositionedEdge, color: string, marker: ((c: string) => string) | undefined, bend = BEND_R): string {
   const { spec, points } = e;
   if (points.length < 2) return '';
   const arrow = spec.arrow ?? 'end';
@@ -115,7 +136,7 @@ function renderEdge(e: PositionedEdge, color: string, marker: ((c: string) => st
   const last = points.length - 1;
   const ref = marker ? marker(color) : '';
   const attrs = (marker && arrow !== 'none' ? ` marker-end="url(#${ref})"` : '') + (marker && arrow === 'both' ? ` marker-start="url(#${ref})"` : '');
-  let out = `<path d="${roundedPath(points)}" fill="none" stroke="${color}" stroke-width="${WIRE_W}"${dash}${attrs}/>`;
+  let out = `<path d="${roundedPath(points, bend)}" fill="none" stroke="${color}" stroke-width="${WIRE_W}"${dash}${attrs}/>`;
   if (!marker && arrow !== 'none') out += inlineHead(points[last], points[last - 1], color);
   if (!marker && arrow === 'both') out += inlineHead(points[0], points[1], color);
   return out;
@@ -170,12 +191,29 @@ export function renderNatureBody(layout: DiagramLayout, opts: SystemRenderOption
   const spec = layout.spec;
   const pad = spec.padding ?? 32;
   if (spec.title) body.push(text(spec.title, pad, pad + 7, SIZE.title, INK, 700, 'left'));
-  body.push(...layout.groups.map((g) => tag('data-pf-group', g.spec.id, renderGroup(g))));
-  body.push(...layout.edges.map((e) => tag('data-pf-edge', e.id, renderEdge(e, data.edgeColors[e.index], marker))));
+  body.push(...layout.groups.map((g) => tag('data-pf-group', g.spec.id, renderGroup(g, data.groupLabels[g.spec.id]))));
+  const riding = new Set(data.highways.flatMap((h) => h.edges));
+  const edge = (e: PositionedEdge, bend?: number) =>
+    tag('data-pf-edge', e.id, renderEdge(e, data.edgeColors[e.index], marker, bend));
+  body.push(...layout.edges.filter((e) => !riding.has(e.index)).map((e) => edge(e)));
+  // Lowest lane first: risers of upper lanes then hop over it through a small white gap.
+  const straight = (pts: Pt[], attrs: string) =>
+    `<path d="M${fmt(pts[0].x)} ${fmt(pts[0].y)}L${fmt(pts[1].x)} ${fmt(pts[1].y)}" fill="none" ${attrs}/>`;
+  for (const h of [...data.highways].reverse()) {
+    body.push(straight(h.guide, `stroke="${h.color}" stroke-width="${WIRE_W}" stroke-opacity="0.35"`));
+    body.push(...h.gaps.map((g) => straight(g, 'stroke="#FFFFFF" stroke-width="4.6"')));
+    body.push(...layout.edges.filter((e) => h.edges.includes(e.index)).map((e) => edge(e, HIGHWAY_BEND_R)));
+  }
+  for (const g of layout.groups) {
+    const at = data.groupLabels[g.spec.id];
+    if (at) body.push(renderGroupLabel(g, at));
+  }
   body.push(...layout.nodes.map((n) => tag('data-pf-node', n.spec.id, renderNode(n, data))));
   for (const e of layout.edges) {
     const b = e.labelBox;
-    if (b && e.spec.label) body.push(text(e.spec.label, b.x + b.width / 2, b.y + b.height / 2, SIZE.edge, data.edgeColors[e.index]));
+    const pill = data.pills[e.index];
+    if (b && pill) body.push(renderPill(b, pill));
+    else if (b && e.spec.label) body.push(text(e.spec.label, b.x + b.width / 2, b.y + b.height / 2, SIZE.edge, data.edgeColors[e.index]));
   }
   for (const m of data.trackMarks) {
     const cy = m.y + m.height / 2;

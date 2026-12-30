@@ -267,3 +267,50 @@ export function getWireColor(role?: SemanticRole, explicit?: string): string {
   if (!role || role === 'neutral') return SYS_INK_PRIMARY;
   return getRolePalette(role).wireColor;
 }
+
+/**
+ * Cross-node dash-dot pool slicing colors measured from Mooncake (FAST 2025, Fig. 1):
+ * - encoder/prefill: #2D75B6
+ * - memory/kvcache:  #548235
+ * - decoder/decode:  #C65A11
+ * - default:         #4A7EC7
+ */
+export const SYS_POOL_COLORS: Partial<Record<SemanticRole, string>> = {
+  encoder: '#2D75B6',
+  memory: '#548235',
+  decoder: '#C65A11',
+  attention: '#C65A11',
+  output: '#C65A11',
+  loss: '#C65C53',
+  accent: '#8F6DB8',
+  input: '#4A7EC7',
+  neutral: '#4A7EC7',
+  freeze: '#595959',
+};
+
+export function getPoolColor(role?: SemanticRole): string {
+  if (!role) return '#4A7EC7';
+  return SYS_POOL_COLORS[role] ?? '#4A7EC7';
+}
+
+export interface TimelinePhaseToken {
+  fill: string;
+  label: string;
+  defaultHatched?: boolean;
+}
+
+/**
+ * Measured pipeline/timeline phase fills from MegaScale (NSDI 2024) & FlashInfer (2025).
+ */
+export const SYS_TIMELINE_PHASES: Record<
+  'forward' | 'backward' | 'comm' | 'bubble' | 'prefill' | 'decode' | 'custom',
+  TimelinePhaseToken
+> = {
+  forward: { fill: '#D5E8D4', label: 'Forward' },
+  backward: { fill: '#D0CEE2', label: 'Backward' },
+  comm: { fill: '#B0E3E6', label: 'Comm' },
+  bubble: { fill: '#D9D9D9', label: 'Bubble', defaultHatched: true },
+  prefill: { fill: '#7EA6E0', label: 'Prefill' },
+  decode: { fill: '#FFE6CC', label: 'Decode' },
+  custom: { fill: '#EAF1FC', label: 'Other' },
+};

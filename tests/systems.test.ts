@@ -153,4 +153,72 @@ describe('3 completely isolated academic design systems', () => {
     expect(report.system).toBe('nature-editorial');
     expect(report.collisions.totalIssues).toBe(0);
   });
+
+  it.each([
+    ['examples/system-ml-block-advanced.yaml', 'ml-block', 'neurips-text'],
+    ['examples/system-systems-blueprint-advanced.yaml', 'systems-blueprint', 'double-col'],
+    ['examples/system-nature-editorial-advanced.yaml', 'nature-editorial', 'nature-double'],
+  ] as const)(
+    'advanced idiom flagship %s passes zero-collision, pure-SVG, determinism, and PDF export',
+    async (file, expectedSys, expectedWidthMode) => {
+      const yaml = fs.readFileSync(path.resolve(file), 'utf-8');
+      const { spec, warnings } = parseOk(yaml);
+      expect(warnings).toEqual([]);
+      expect(spec.system).toBe(expectedSys);
+
+      const layout = await layoutDiagram(spec);
+      expect(layout.system).toBe(expectedSys);
+      expect(auditLayoutCollisions(layout)).toMatchObject({ totalIssues: 0 });
+      expect(layout.styleAudit?.violations ?? []).toEqual([]);
+
+      const svg = exportStandaloneSvg(layout);
+      assertPureSvg(svg, layout.width, layout.height);
+
+      // Determinism
+      const again = await layoutDiagram(spec);
+      expect(exportStandaloneSvg(again)).toBe(svg);
+
+      // System-specific advanced idiom signatures
+      if (expectedSys === 'ml-block') {
+        expect(svg).toContain('stroke-dasharray="4 3"'); // zoom-out callout cone rays
+        expect(svg).toContain('stroke-width="5.5"'); // automatic wire-crossing white halo bridge
+        expect(svg).toContain('Joint Attention'); // dual-stream spanning block
+        expect(svg).toContain('4 × 64 × 64'); // 3D tensor-cube sublabel
+      } else if (expectedSys === 'systems-blueprint') {
+        expect(svg).toContain('stroke-dasharray="8 3 2 3"'); // cross-node dash-dot pool frame
+        expect(svg).toContain('Steady State'); // timeline epoch marker
+        expect(svg).toContain('GPU Utilization (%)'); // secondary right Y-axis
+        expect(svg).toContain('Zoom: 40'); // in-plot zoomed inset box
+      } else if (expectedSys === 'nature-editorial') {
+        expect(svg).toContain('Recycling'); // bottom recycling return pill
+        expect(svg).toContain('Pearson r'); // heatmap colorbar label
+        expect(svg).toContain('Aurora (Ours)'); // direct end-of-curve label
+        expect(svg).toContain('***'); // significance stars
+      }
+
+      // True vector PDF export
+      const { buffer, page } = await exportVectorPdf(layout);
+      expect(buffer.subarray(0, 5).toString('ascii')).toBe('%PDF-');
+      expect(page.mode).toBe(expectedWidthMode);
+    }
+  );
+
+  it('enforces zero cross-imports between the 3 isolated design systems', () => {
+    const dirs = ['ml-block', 'systems-blueprint', 'nature-editorial'] as const;
+    for (const dir of dirs) {
+      const fullDir = path.resolve('src/systems', dir);
+      for (const file of fs.readdirSync(fullDir).filter((f) => f.endsWith('.ts'))) {
+        const src = fs.readFileSync(path.join(fullDir, file), 'utf-8');
+        for (const other of dirs) {
+          if (other !== dir) {
+            expect(src, `${dir}/${file} must not import from ${other}`).not.toContain(`/${other}`);
+          }
+        }
+        expect(src, `${dir}/${file} must not import legacy themes`).not.toContain('../../core/themes');
+        expect(src, `${dir}/${file} must not import legacy layout`).not.toContain('../../core/layout');
+        expect(src, `${dir}/${file} must not import legacy renderer`).not.toContain('../../core/renderer');
+        expect(src, `${dir}/${file} must not import legacy plot`).not.toContain('../../core/plot');
+      }
+    }
+  });
 });

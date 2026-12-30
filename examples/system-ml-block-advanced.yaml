@@ -1,0 +1,216 @@
+system: ml-block
+widthMode: neurips-text
+panelLayout:
+  columns: 2
+  gap: 28
+panels:
+  - id: deepseek_zoom
+    title: Macro Transformer Stack with Zoom-Out Callout Cones
+    direction: BT
+    groups:
+      - id: macro
+        label: Transformer Block
+        repeat: "L ×"
+        variant: column
+      - id: moe
+        label: DeepSeekMoE
+        zoomFrom: ffn
+        variant: zone
+      - id: mla
+        label: Multi-Head Latent Attention
+        zoomFrom: attn
+        variant: column
+    nodes:
+      - id: norm1
+        label: RMSNorm
+        role: encoder
+        group: macro
+      - id: attn
+        label: Attention
+        role: attention
+        group: macro
+      - id: add1
+        label: "+"
+        kind: op
+        role: neutral
+        group: macro
+      - id: norm2
+        label: RMSNorm
+        role: encoder
+        group: macro
+      - id: ffn
+        label: Feed-Forward Network
+        role: decoder
+        group: macro
+      - id: add2
+        label: "+"
+        kind: op
+        role: neutral
+        group: macro
+      # Zoomed DeepSeekMoE interior
+      - id: moe_in
+        label: 'Input Hidden $u_t$'
+        kind: token-grid
+        tokens: ["#DCE1E7", "#DCE1E7", "#DCE1E7", "#DCE1E7"]
+        role: input
+        group: moe
+      - id: router
+        label: Router
+        role: loss
+        group: moe
+      - id: exp1
+        label: Expert 1
+        role: encoder
+        group: moe
+      - id: exp2
+        label: Expert 2
+        role: encoder
+        group: moe
+      - id: expN
+        label: 'Expert $N_r$'
+        role: encoder
+        group: moe
+      - id: moe_sum
+        label: "+"
+        kind: op
+        role: neutral
+        group: moe
+      - id: moe_out
+        label: 'Output Hidden $h_t$'
+        kind: token-grid
+        tokens: ["#DCE1E7", "#DCE1E7", "#DCE1E7", "#DCE1E7"]
+        role: output
+        group: moe
+      # Zoomed MLA interior
+      - id: c_kv
+        label: 'Latent $c_t^{KV}$'
+        role: memory
+        group: mla
+      - id: up_kv
+        label: '$K, V$ Up-Projection'
+        role: encoder
+        group: mla
+      - id: rope
+        label: Decoupled RoPE
+        role: accent
+        group: mla
+      - id: mha
+        label: Multi-Head Attention
+        role: attention
+        group: mla
+    edges:
+      - { from: norm1, to: attn }
+      - { from: attn, to: add1 }
+      - { from: norm1, to: add1, rail: residual }
+      - { from: add1, to: norm2 }
+      - { from: norm2, to: ffn }
+      - { from: ffn, to: add2 }
+      - { from: add1, to: add2, rail: residual }
+      - { from: moe_in, to: router }
+      - { from: router, to: exp1 }
+      - { from: router, to: exp2 }
+      - { from: router, to: expN }
+      - { from: exp1, to: moe_sum }
+      - { from: exp2, to: moe_sum }
+      - { from: expN, to: moe_sum }
+      - { from: moe_sum, to: moe_out }
+      - { from: c_kv, to: up_kv }
+      - { from: up_kv, to: rope }
+      - { from: rope, to: mha }
+  - id: mmdit_dual
+    title: Dual-Stream MM-DiT Block with 3D Feature Volume
+    direction: BT
+    groups:
+      - id: mmdit
+        label: MM-DiT Block
+        variant: zone
+      - id: stream_c
+        label: 'Context Stream $c$'
+        parent: mmdit
+        variant: column
+      - id: stream_x
+        label: 'Latent Stream $x$'
+        parent: mmdit
+        variant: column
+    nodes:
+      - id: cond_y
+        label: 'Timestep + Pooled $y$'
+        role: memory
+        group: mmdit
+      - id: c_ln
+        label: LayerNorm
+        role: encoder
+        group: stream_c
+      - id: c_mod
+        label: 'Mod $\alpha_c, \beta_c$'
+        role: accent
+        group: stream_c
+      - id: c_lin1
+        label: Linear
+        role: neutral
+        group: stream_c
+      - id: x_vol
+        label: 'Latent $z_t$'
+        sublabel: '4 × 64 × 64'
+        kind: tensor-cube
+        role: input
+        group: stream_x
+      - id: x_mod
+        label: 'Mod $\alpha_x, \beta_x$'
+        role: accent
+        group: stream_x
+      - id: x_lin1
+        label: Linear
+        role: neutral
+        group: stream_x
+      - id: joint_attn
+        label: Joint Attention
+        sublabel: '$Q, K, V$ concatenated across streams'
+        role: attention
+        group: mmdit
+        spanGroups: [stream_c, stream_x]
+      - id: c_lin2
+        label: Linear
+        role: neutral
+        group: stream_c
+      - id: c_add
+        label: "+"
+        kind: op
+        role: neutral
+        group: stream_c
+      - id: c_mlp
+        label: MLP
+        role: decoder
+        group: stream_c
+      - id: x_lin2
+        label: Linear
+        role: neutral
+        group: stream_x
+      - id: x_add
+        label: "+"
+        kind: op
+        role: neutral
+        group: stream_x
+      - id: x_mlp
+        label: MLP
+        role: decoder
+        group: stream_x
+    edges:
+      - { from: c_ln, to: c_mod }
+      - { from: c_mod, to: c_lin1 }
+      - { from: c_lin1, to: joint_attn }
+      - { from: joint_attn, to: c_lin2 }
+      - { from: c_lin2, to: c_add }
+      - { from: c_ln, to: c_add, rail: residual }
+      - { from: c_add, to: c_mlp }
+      - { from: x_vol, to: x_mod }
+      - { from: x_mod, to: x_lin1 }
+      - { from: x_lin1, to: joint_attn }
+      - { from: joint_attn, to: x_lin2 }
+      - { from: x_lin2, to: x_add }
+      - { from: x_vol, to: x_add, rail: residual }
+      - { from: x_add, to: x_mlp }
+      - { from: cond_y, to: c_mod, rail: cond }
+      - { from: cond_y, to: c_mlp, rail: cond, label: '$\gamma_c$' }
+      - { from: cond_y, to: x_mod, rail: cond }
+      - { from: cond_y, to: x_mlp, rail: cond, label: '$\gamma_x$' }

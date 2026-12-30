@@ -45,12 +45,24 @@ export const GEO = {
   zoneRadius: 18,
   dimOpacity: 0.32,
   trapezoidInset: 16,
+  /** Isometric extrusion of a tensor-cube; its node box is front face + extrusion. */
+  cubeDx: 10,
+  cubeDy: 8,
+  /** Pill-to-pill gap between dual-stream columns, and the minimum gap between their boxes. */
+  streamGap: 44,
+  streamBoxGap: 12,
+  zoomGap: 60,
+  zoomStackGap: 28,
+  haloWidth: 5.5,
 } as const;
 
 export const TYPE = { label: 13, sub: 10.5, edge: 12.5, column: 14, repeat: 19, group: 11.5, title: 14, caption: 11 } as const;
 
 export const ZONE_FILL = '#F4F5F8';
 export const NESTED_FILL = '#EBEDF2';
+
+/** Zoom callouts (DeepSeek-V3 Fig. 2). */
+export const ZOOM = { ink: '#2D75B6', cone: '#E8EEF6', coneOpacity: 0.35, tint: '#F7FAFD' } as const;
 
 /** Literal SVG 1.1 colors only: rgb()/rgba()/8-digit hex are reduced to #RRGGBB; anything else is rejected. */
 export function safeColor(c: string | undefined): string | undefined {

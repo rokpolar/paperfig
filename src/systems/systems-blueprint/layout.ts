@@ -10,11 +10,13 @@ import type {
   PositionedEdge,
   PositionedGroup,
   PositionedNode,
+  SemanticRole,
   WireLegendItem,
 } from '../../core/schema';
 import { layoutSystemsPlot } from './plot';
 import { normalizeSystemsBlueprintSpec } from './enforcer';
 import {
+  getPoolColor,
   getWireColor,
   SYS_CASCADE_OFFSET_X,
   SYS_CASCADE_OFFSET_Y,
@@ -78,10 +80,29 @@ export interface BlueprintWireLegendLayout {
   }>;
 }
 
+export interface BlueprintPoolOverlay {
+  id: string;
+  label: string;
+  role: SemanticRole;
+  color: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  labelPill: {
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+    text: string;
+  };
+}
+
 export interface BlueprintSystemData {
   nodeMetrics: Record<string, BlueprintNodeMetric>;
   tierBreaks: BlueprintTierBreak[];
   stepBadges: Record<string, BlueprintStepBadge>;
+  poolOverlays?: BlueprintPoolOverlay[];
   wireLegend?: BlueprintWireLegendLayout;
   sysPlot?: unknown;
 }
@@ -1379,20 +1400,50 @@ export async function layoutSystemsBlueprint(rawSpec: DiagramSpec): Promise<Diag
     return chain;
   };
 
+  // Identify pure `spanNodes` cross-node pool overlay groups (Mooncake FAST'25 Fig. 1)
+  // Exclude them from the primary containment tree so they never distort physical server enclosures.
+  const directMemberCount = new Map<string, number>();
+  for (const n of spec.nodes) {
+    if (n.group) {
+      directMemberCount.set(n.group, (directMemberCount.get(n.group) ?? 0) + 1);
+    }
+  }
+  for (const g of spec.groups) {
+    if (g.parent) {
+      directMemberCount.set(g.parent, (directMemberCount.get(g.parent) ?? 0) + 1);
+    }
+  }
+  const overlayPoolGroupIds = new Set<string>();
+  const overlayPoolSpecs: GroupSpec[] = [];
+  const spannedNodeIds = new Set<string>();
+  for (const g of spec.groups) {
+    if (g.spanNodes && g.spanNodes.length > 0 && (directMemberCount.get(g.id) ?? 0) === 0) {
+      overlayPoolGroupIds.add(g.id);
+      overlayPoolSpecs.push(g);
+      for (const nid of g.spanNodes) spannedNodeIds.add(nid);
+    }
+  }
+
   const childGroupsOf = new Map<string | null, GroupSpec[]>();
   const childNodesOf = new Map<string | null, NodeSpec[]>();
   childGroupsOf.set(null, []);
   childNodesOf.set(null, []);
   for (const g of spec.groups) {
+    if (overlayPoolGroupIds.has(g.id)) continue;
     childGroupsOf.set(g.id, []);
     childNodesOf.set(g.id, []);
   }
   for (const g of spec.groups) {
+    if (overlayPoolGroupIds.has(g.id)) continue;
     const p = validParentOfGroup.get(g.id) ?? null;
-    childGroupsOf.get(p)!.push(g);
+    const targetParent = p && !overlayPoolGroupIds.has(p) ? p : null;
+    childGroupsOf.get(targetParent)!.push(g);
   }
   for (const n of spec.nodes) {
-    const p = n.group && groupMapSpec.has(n.group) ? n.group : null;
+    const p =
+      n.group && groupMapSpec.has(n.group) && !overlayPoolGroupIds.has(n.group)
+        ? n.group
+        : null;
     childNodesOf.get(p)!.push(n);
   }
 
@@ -1509,7 +1560,14 @@ export async function layoutSystemsBlueprint(rawSpec: DiagramSpec): Promise<Diag
     items.sort((a, b) => a.order - b.order);
 
     const childIds = new Set(items.map((it) => it.id));
-    const inducedEdges = liftEdgesForChildren(childIds);
+    // When a vertical column/stack enclosure contains nodes spanned by cross-node pool overlays,
+    // preserve author tier ordering (e.g. GPU tier above DRAM tier) even if an upward dataflow edge exists.
+    const preservePoolTierOrder =
+      !isRoot &&
+      (dir === 'TB' || dir === 'BT') &&
+      overlayPoolSpecs.length > 0 &&
+      directNodes.some((n) => spannedNodeIds.has(n.id));
+    const inducedEdges = preservePoolTierOrder ? [] : liftEdgesForChildren(childIds);
 
     const maxInternalLabelW = inducedEdges.reduce((m, e) => Math.max(m, e.labelWidth), 0);
     const labelCorridorNeed = maxInternalLabelW > 0 ? Math.min(92, maxInternalLabelW + 22) : 0;
@@ -1721,6 +1779,151 @@ export async function layoutSystemsBlueprint(rawSpec: DiagramSpec): Promise<Diag
   const nodeMap = new Map<string, PositionedNode>(nodes.map((n) => [n.spec.id, n]));
   const groupMap = new Map<string, PositionedGroup>(groups.map((g) => [g.spec.id, g]));
 
+  // Align sibling physical enclosures that participate in cross-node pool overlays
+  // so horizontal dash-dot pool slices cut across aligned node tiers cleanly.
+  if (overlayPoolSpecs.length > 0) {
+    const spannedParentIds = new Set<string>();
+    for (const pg of overlayPoolSpecs) {
+      for (const nid of pg.spanNodes ?? []) {
+        const pn = nodeMap.get(nid);
+        if (pn?.spec.group && groupMap.has(pn.spec.group)) {
+          spannedParentIds.add(pn.spec.group);
+        }
+      }
+    }
+    const participatingGroups = [...spannedParentIds]
+      .map((gid) => groupMap.get(gid)!)
+      .filter((g) => g.depth === 0);
+
+    if (participatingGroups.length >= 2) {
+      // Group participating top-level enclosures that share the same horizontal band
+      const minY = Math.min(...participatingGroups.map((g) => g.y));
+      const maxBottom = Math.max(...participatingGroups.map((g) => g.y + g.height));
+      const sameRow = participatingGroups.every(
+        (g) => g.y < maxBottom && g.y + g.height > minY && Math.abs(g.y - minY) <= 80
+      );
+      if (sameRow) {
+        const isDescendantGroup = (gid: string | undefined, ancId: string): boolean => {
+          let curr = gid;
+          while (curr) {
+            if (curr === ancId) return true;
+            curr = validParentOfGroup.get(curr);
+          }
+          return false;
+        };
+        for (const g of participatingGroups) {
+          const dy = minY - g.y;
+          if (Math.abs(dy) > 0.5) {
+            g.y += dy;
+            for (const cg of groups) {
+              if (cg.spec.id !== g.spec.id && isDescendantGroup(cg.spec.parent, g.spec.id)) {
+                cg.y += dy;
+              }
+            }
+            for (const n of nodes) {
+              if (isDescendantGroup(n.spec.group, g.spec.id)) {
+                n.y += dy;
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+
+  // Compute cross-node dash-dot pool slicing frames (Mooncake FAST'25 Fig. 1)
+  const poolOverlays: BlueprintPoolOverlay[] = [];
+  const poolNodeVerticalBounds = new Map<string, { minY: number; maxY: number }>();
+  for (const pg of overlayPoolSpecs) {
+    const spanned = (pg.spanNodes ?? [])
+      .map((id) => nodeMap.get(id))
+      .filter((n): n is PositionedNode => Boolean(n));
+    if (spanned.length === 0) continue;
+
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    let leftMostNode = spanned[0];
+    let rightMostNode = spanned[0];
+
+    for (const n of spanned) {
+      if (n.x < minX) {
+        minX = n.x;
+        leftMostNode = n;
+      }
+      if (n.x + n.width > maxX) {
+        maxX = n.x + n.width;
+        rightMostNode = n;
+      }
+      if (n.y < minY) minY = n.y;
+      if (n.y + n.height > maxY) maxY = n.y + n.height;
+    }
+
+    // Pad 12px horizontally (extending slightly beyond outer server walls like Mooncake Fig. 1)
+    // and 8px vertically.
+    let frameLeft = minX - 12;
+    let frameRight = maxX + 12;
+    const leftParent = leftMostNode.spec.group ? groupMap.get(leftMostNode.spec.group) : undefined;
+    if (leftParent && leftParent.x < minX && minX - leftParent.x <= 42) {
+      frameLeft = Math.min(frameLeft, leftParent.x - 8);
+    }
+    const rightParent = rightMostNode.spec.group ? groupMap.get(rightMostNode.spec.group) : undefined;
+    if (
+      rightParent &&
+      rightParent.x + rightParent.width > maxX &&
+      rightParent.x + rightParent.width - maxX <= 42
+    ) {
+      frameRight = Math.max(frameRight, rightParent.x + rightParent.width + 8);
+    }
+
+    const frameTop = minY - 8;
+    const frameBottom = maxY + 8;
+
+    poolNodeVerticalBounds.set(pg.id, { minY, maxY });
+    poolOverlays.push({
+      id: pg.id,
+      label: groupHeaderTitle(pg),
+      role: pg.role ?? 'neutral',
+      color: getPoolColor(pg.role),
+      x: frameLeft,
+      y: frameTop,
+      width: Math.max(24, frameRight - frameLeft),
+      height: Math.max(20, frameBottom - frameTop),
+      labelPill: { x: frameLeft, y: frameTop, width: 0, height: 0, text: groupHeaderTitle(pg) },
+    });
+  }
+
+  // Prevent stacked pool overlays from overlapping each other vertically without clipping spanned nodes
+  for (let i = 0; i < poolOverlays.length; i++) {
+    for (let j = i + 1; j < poolOverlays.length; j++) {
+      const a = poolOverlays[i];
+      const b = poolOverlays[j];
+      const horizOverlap = a.x < b.x + b.width && a.x + a.width > b.x;
+      if (!horizOverlap) continue;
+      const top = a.y <= b.y ? a : b;
+      const bot = a.y <= b.y ? b : a;
+      const topNodes = poolNodeVerticalBounds.get(top.id);
+      const botNodes = poolNodeVerticalBounds.get(bot.id);
+      if (!topNodes || !botNodes) continue;
+      // Only separate if the underlying node tiers are actually disjoint vertically
+      if (topNodes.maxY >= botNodes.minY) continue;
+      const overlapY = top.y + top.height - bot.y;
+      if (overlapY > -4) {
+        const midY = (topNodes.maxY + botNodes.minY) / 2;
+        const clampedTopBottom = Math.max(topNodes.maxY + 2, midY - 2);
+        const clampedBotTop = Math.min(botNodes.minY - 2, midY + 2);
+        const botBottom = bot.y + bot.height;
+        top.height = Math.max(16, clampedTopBottom - top.y);
+        bot.y = clampedBotTop;
+        bot.height = Math.max(16, botBottom - clampedBotTop);
+      }
+    }
+  }
+  const poolOverlayMap = new Map<string, BlueprintPoolOverlay>(
+    poolOverlays.map((po) => [po.id, po])
+  );
+
   // -------------------------------------------------------------------------
   // Strict 90° Orthogonal Bus Routing
   // -------------------------------------------------------------------------
@@ -1742,8 +1945,8 @@ export async function layoutSystemsBlueprint(rawSpec: DiagramSpec): Promise<Diag
     const e = spec.edges[i];
     const fromNode = nodeMap.get(e.from);
     const toNode = nodeMap.get(e.to);
-    const fromRect = fromNode ?? groupMap.get(e.from);
-    const toRect = toNode ?? groupMap.get(e.to);
+    const fromRect = fromNode ?? groupMap.get(e.from) ?? poolOverlayMap.get(e.from);
+    const toRect = toNode ?? groupMap.get(e.to) ?? poolOverlayMap.get(e.to);
     if (!fromRect || !toRect) continue;
 
     const { fromSide, toSide } =
@@ -1963,6 +2166,10 @@ export async function layoutSystemsBlueprint(rawSpec: DiagramSpec): Promise<Diag
       tb.x2 += extraLeft;
       tb.y += extraTop;
     }
+    for (const po of poolOverlays) {
+      po.x += extraLeft;
+      po.y += extraTop;
+    }
     width += extraLeft;
     height += extraTop;
     routeMaxX += extraLeft;
@@ -2119,6 +2326,9 @@ export async function layoutSystemsBlueprint(rawSpec: DiagramSpec): Promise<Diag
           tb.x1 += dx;
           tb.x2 += dx;
         }
+        for (const po of poolOverlays) {
+          po.x += dx;
+        }
         for (const key of Object.keys(stepBadges)) stepBadges[key].x += dx;
         for (const pl of placedLabels) pl.x += dx;
         bestBox.x += dx;
@@ -2135,11 +2345,120 @@ export async function layoutSystemsBlueprint(rawSpec: DiagramSpec): Promise<Diag
     }
   }
 
+  // Position white-backed label pills for cross-node pool overlays with zero collisions
+  const placedPoolPills: Rect[] = [];
+  for (const po of poolOverlays) {
+    const pm = measureRichLine(po.label, 9.2, true, 'sans');
+    const pillW = Math.ceil(pm.width + 12);
+    const pillH = 17;
+
+    const pillCandidates: Array<{ x: number; y: number; penalty: number }> = [
+      // Top-left straddling the top dash-dot border
+      { x: po.x + 10, y: po.y - pillH / 2, penalty: 0 },
+      // Top-right straddling the top dash-dot border
+      { x: po.x + po.width - pillW - 10, y: po.y - pillH / 2, penalty: 6 },
+      // Right side outside pool frame, vertically centered (always clear of inner nodes!)
+      { x: po.x + po.width + 6, y: po.y + (po.height - pillH) / 2, penalty: 12 },
+      // Bottom-left straddling bottom border
+      { x: po.x + 10, y: po.y + po.height - pillH / 2, penalty: 16 },
+      // Left side outside pool frame, vertically centered
+      { x: po.x - pillW - 6, y: po.y + (po.height - pillH) / 2, penalty: 22 },
+    ];
+
+    let bestPill: Rect = { x: po.x + po.width + 6, y: po.y + (po.height - pillH) / 2, width: pillW, height: pillH };
+    let bestScore = Infinity;
+
+    for (const cand of pillCandidates) {
+      const box: Rect = { x: cand.x, y: cand.y, width: pillW, height: pillH };
+      let score = cand.penalty;
+      if (nodes.some((n) => rectsOverlap(box, n, 2.5))) score += 10000;
+      if (groupHeaders.some((gh) => rectsOverlap(box, gh, 2.5))) score += 6000;
+      if (placedLabels.some((pl) => rectsOverlap(box, pl, 2.5))) score += 5000;
+      if (placedBadgeRects.some((pb) => rectsOverlap(box, pb, 2.5))) score += 4000;
+      if (placedPoolPills.some((pp) => rectsOverlap(box, pp, 2.5))) score += 8000;
+      if (legendBlocked && rectsOverlap(box, legendBlocked, 2)) score += 3000;
+      if (score < bestScore) {
+        bestScore = score;
+        bestPill = box;
+      }
+    }
+
+    po.labelPill = {
+      x: bestPill.x,
+      y: bestPill.y,
+      width: bestPill.width,
+      height: bestPill.height,
+      text: po.label,
+    };
+    placedPoolPills.push(bestPill);
+  }
+
+  // Expand canvas bounds cleanly if any pool overlay frame or label pill extends near/past edges
+  if (poolOverlays.length > 0) {
+    let poMinX = Infinity;
+    let poMinY = Infinity;
+    let poMaxX = -Infinity;
+    let poMaxY = -Infinity;
+    for (const po of poolOverlays) {
+      poMinX = Math.min(poMinX, po.x, po.labelPill.x);
+      poMinY = Math.min(poMinY, po.y, po.labelPill.y);
+      poMaxX = Math.max(poMaxX, po.x + po.width, po.labelPill.x + po.labelPill.width);
+      poMaxY = Math.max(poMaxY, po.y + po.height, po.labelPill.y + po.labelPill.height);
+    }
+    const minAllowedY = canvasPad + headerHeight + legendReserve;
+    const dx = poMinX < 14 ? Math.ceil(14 - poMinX) : 0;
+    const dy = poMinY < minAllowedY ? Math.ceil(minAllowedY - poMinY + 4) : 0;
+    if (dx > 0 || dy > 0) {
+      for (const n of nodes) {
+        n.x += dx;
+        n.y += dy;
+      }
+      for (const g of groups) {
+        g.x += dx;
+        g.y += dy;
+      }
+      for (const e of edges) {
+        for (const pt of e.points) {
+          pt.x += dx;
+          pt.y += dy;
+        }
+        if (e.labelBox) {
+          e.labelBox.x += dx;
+          e.labelBox.y += dy;
+        }
+      }
+      for (const tb of tierBreaks) {
+        tb.x1 += dx;
+        tb.x2 += dx;
+        tb.y += dy;
+      }
+      for (const key of Object.keys(stepBadges)) {
+        stepBadges[key].x += dx;
+        stepBadges[key].y += dy;
+      }
+      for (const po of poolOverlays) {
+        po.x += dx;
+        po.y += dy;
+        po.labelPill.x += dx;
+        po.labelPill.y += dy;
+      }
+      width += dx;
+      height += dy;
+      poMaxX += dx;
+      poMaxY += dy;
+    }
+    if (poMaxX + 16 > width) width = Math.ceil(poMaxX + 16);
+    if (poMaxY + 16 > height) height = Math.ceil(poMaxY + 16);
+  }
+
+  const resolvedWireLegend = layoutWireLegend(rawLegendItems, width, canvasPad + headerHeight);
+
   const systemData: BlueprintSystemData = {
     nodeMetrics,
     tierBreaks,
     stepBadges,
-    wireLegend: finalWireLegend,
+    poolOverlays: poolOverlays.length > 0 ? poolOverlays : undefined,
+    wireLegend: resolvedWireLegend ?? finalWireLegend,
   };
 
   return {

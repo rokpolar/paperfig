@@ -8,6 +8,7 @@ import type {
 } from '../../core/schema';
 import type { SystemRenderOptions } from '../types';
 import {
+  getRolePalette,
   SYS_CANVAS_BG,
   SYS_INK_MUTED,
   SYS_INK_PRIMARY,
@@ -15,6 +16,7 @@ import {
   SYS_PLOT_SERIES,
   SYS_SANS_FONT,
   SYS_SERIF_FONT,
+  SYS_TIMELINE_PHASES,
   type SystemsHatchKind,
 } from './tokens';
 
@@ -66,6 +68,7 @@ export interface SysPlotSeries {
   dash: string;
   connect: boolean;
   highlight: boolean;
+  yAxis: 'left' | 'right';
   points: Array<{
     x: number | string;
     y: number;
@@ -137,6 +140,76 @@ export interface SysPlotSignificance {
   labelY: number;
 }
 
+export interface SysPlotInset {
+  highlightRect: Rect;
+  outerRect: Rect;
+  plotRect: Rect;
+  rays: Array<{ x1: number; y1: number; x2: number; y2: number }>;
+  ticksPath: string;
+  traces: Array<{
+    stroke: string;
+    dash: string;
+    line: string;
+    bands: string[];
+    bandFill: string;
+  }>;
+  symbols: SysPlotSymbol[];
+  xTicks: Array<{ text: string; x: number; y: number }>;
+  yTicks: Array<{ text: string; x: number; y: number }>;
+  label?: { text: string; x: number; y: number };
+}
+
+export interface SysTimelineBlock extends Rect {
+  index: number;
+  laneIndex: number;
+  fill: string;
+  hatch: SystemsHatchKind;
+  dashed: boolean;
+  label?: string;
+  labelFontSize: number;
+}
+
+export interface SysTimelineMarker {
+  x: number;
+  y1: number;
+  y2: number;
+  color: string;
+  dash: string;
+  label?: string;
+  labelRect?: Rect;
+}
+
+export interface SysTimelineDependency {
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+  dash: string;
+}
+
+export interface SysTimelineData {
+  laneBands: Array<{ y: number; height: number; shaded: boolean }>;
+  blocks: SysTimelineBlock[];
+  markers: SysTimelineMarker[];
+  dependencies: SysTimelineDependency[];
+}
+
+export interface SysHeatmapCell extends Rect {
+  fill: string;
+  label?: string;
+  textColor: string;
+}
+
+export interface SysHeatmapData {
+  cells: SysHeatmapCell[];
+  colorbar?: {
+    rect: Rect;
+    stops: Array<{ offset: number; color: string }>;
+    ticks: Array<{ y: number; text: string }>;
+    label?: { text: string; x: number; y: number };
+  };
+}
+
 export interface SystemsPlotData {
   area: Rect;
   horizontal: boolean;
@@ -158,6 +231,9 @@ export interface SystemsPlotData {
   legendBox?: Rect;
   legendEntries: SysPlotLegendEntry[];
   significance: SysPlotSignificance[];
+  inset?: SysPlotInset;
+  timeline?: SysTimelineData;
+  heatmap?: SysHeatmapData;
 }
 
 const PLOT_ROLES: SemanticRole[] = [
@@ -337,7 +413,9 @@ function rectsCollide(a: Rect, b: Rect, pad = 2): boolean {
   );
 }
 
-function normalizePlotSeries(p: PlotSpec): { series: SysPlotSeries[]; categories: string[] } {
+function normalizePlotSeries(
+  p: Extract<PlotSpec, { kind: 'bar' | 'grouped-bar' | 'line' | 'scatter' }>
+): { series: SysPlotSeries[]; categories: string[] } {
   if (p.kind === 'bar') {
     const categories = p.bars.map((b) => b.label);
     const series: SysPlotSeries[] = p.bars.map((b, i) => {
@@ -356,6 +434,7 @@ function normalizePlotSeries(p: PlotSpec): { series: SysPlotSeries[]; categories
         dash: '',
         connect: false,
         highlight: Boolean(b.highlight),
+        yAxis: 'left',
         points: [{ x: i, y: b.value, error: b.error, label: b.valueLabel }],
       };
     });
@@ -379,6 +458,7 @@ function normalizePlotSeries(p: PlotSpec): { series: SysPlotSeries[]; categories
         dash: '',
         connect: false,
         highlight: Boolean(s.highlight),
+        yAxis: 'left',
         points: s.values.map((y, idx) => ({ x: idx, y, error: s.errors?.[idx] })),
       };
     });
@@ -414,6 +494,7 @@ function normalizePlotSeries(p: PlotSpec): { series: SysPlotSeries[]; categories
       dash: s.style ? edgeStyleDash(s.style) : token.dash,
       connect: s.connect ?? p.kind === 'line',
       highlight: false,
+      yAxis: s.yAxis ?? 'left',
       points: s.points.map((pt) => ({ ...pt })),
     };
   });
@@ -427,6 +508,12 @@ function normalizePlotSeries(p: PlotSpec): { series: SysPlotSeries[]; categories
  */
 export function layoutSystemsPlot(spec: DiagramSpec): DiagramLayout {
   const p = spec.plot!;
+  if (p.kind === 'timeline') {
+    return layoutTimelinePlot(spec, p);
+  }
+  if (p.kind === 'heatmap') {
+    return layoutHeatmapPlot(spec, p);
+  }
   const isBar = p.kind === 'bar' || p.kind === 'grouped-bar';
   const isGroupedBar = p.kind === 'grouped-bar';
   const horizontal = isBar && p.orientation === 'horizontal';
@@ -435,6 +522,7 @@ export function layoutSystemsPlot(spec: DiagramSpec): DiagramLayout {
 
   const { series, categories } = normalizePlotSeries(p);
   const categoricalX = isBar || categories.length > 0;
+  const hasRightAxis = !isBar && (Boolean(p.y2Label) || series.some((s) => s.yAxis === 'right'));
 
   // Determine canvas dimensions
   const defaultW = p.width ?? (isGroupedBar ? Math.max(460, categories.length * 92 + 120) : 480);
@@ -465,20 +553,22 @@ export function layoutSystemsPlot(spec: DiagramSpec): DiagramLayout {
   }
   if (headerHeight > 0) headerHeight += 8;
 
-  // Measure numeric values for scale bounds
+  // Measure numeric values for scale bounds (split left vs. right Y-axis)
   const yValues: number[] = [];
+  const y2Values: number[] = [];
   const xValues: number[] = [];
   for (const s of series) {
+    const targetY = !isBar && s.yAxis === 'right' ? y2Values : yValues;
     for (const pt of s.points) {
-      yValues.push(pt.y);
+      targetY.push(pt.y);
       if (pt.error) {
-        yValues.push(pt.y + pt.error);
+        targetY.push(pt.y + pt.error);
         if (p.yScale !== 'log' || pt.y - pt.error > 0) {
-          yValues.push(pt.y - pt.error);
+          targetY.push(pt.y - pt.error);
         }
       }
       if (pt.band) {
-        yValues.push(pt.band[0], pt.band[1]);
+        targetY.push(pt.band[0], pt.band[1]);
       }
       if (typeof pt.x === 'number') {
         xValues.push(pt.x);
@@ -488,6 +578,9 @@ export function layoutSystemsPlot(spec: DiagramSpec): DiagramLayout {
   if (p.baseline) {
     if (p.baseline.axis === 'y') yValues.push(p.baseline.value);
     else xValues.push(p.baseline.value);
+  }
+  if (hasRightAxis && y2Values.length === 0) {
+    y2Values.push(...yValues);
   }
 
   // Estimate legend dimensions when legend is 'top' or 'right'
@@ -533,8 +626,19 @@ export function layoutSystemsPlot(spec: DiagramSpec): DiagramLayout {
         ...roughValScale.ticks.map((t) => measureRichLine(t.text, tickFontSize, false, 'serif').width)
       );
 
+  const roughY2Scale = hasRightAxis
+    ? buildNumericScale(y2Values, p.y2Domain, false, false, 0, 100, 5, undefined, p.y2Unit)
+    : null;
+  const maxY2TickW = roughY2Scale
+    ? Math.max(
+        26,
+        ...roughY2Scale.ticks.map((t) => measureRichLine(t.text, tickFontSize, false, 'serif').width)
+      )
+    : 0;
+  const rightAxisSpace = hasRightAxis ? maxY2TickW + (p.y2Label ? 26 : 12) : 0;
+
   const leftMargin = pad + maxYTickW + (p.yLabel ? 26 : 12);
-  const rightMargin = pad + rightLegendW + (horizontal && p.showValues ? 42 : 16);
+  const rightMargin = pad + rightAxisSpace + rightLegendW + (horizontal && p.showValues ? 42 : 16);
   const topMargin = pad + headerHeight + topLegendH + sigHeight + (p.showValues && !horizontal ? 14 : 6);
   const bottomMargin =
     pad +
@@ -572,6 +676,10 @@ export function layoutSystemsPlot(spec: DiagramSpec): DiagramLayout {
     p.yFormat,
     p.yUnit
   );
+
+  const y2Scale = hasRightAxis
+    ? buildNumericScale(y2Values, p.y2Domain, false, false, B, T, 5, undefined, p.y2Unit)
+    : null;
 
   const xNumericScale = !categoricalX
     ? buildNumericScale(
@@ -683,7 +791,7 @@ export function layoutSystemsPlot(spec: DiagramSpec): DiagramLayout {
     } else {
       if (tk.at < T - 0.5 || tk.at > B + 0.5) continue;
       tickSegs.push(`M${fmt(L - tickLen)} ${fmt(tk.at)} h${tickLen}`);
-      if (fourSpine) {
+      if (fourSpine && !hasRightAxis) {
         tickSegs.push(`M${fmt(R - tickLen)} ${fmt(tk.at)} h${tickLen}`);
       }
       if (showGrid && tk.at > T + 1 && tk.at < B - 1) {
@@ -703,6 +811,48 @@ export function layoutSystemsPlot(spec: DiagramSpec): DiagramLayout {
         color: SYS_INK_PRIMARY,
         angle: 0,
         align: 'right',
+      });
+    }
+  }
+
+  // Secondary Right Y-Axis ticks & title
+  if (y2Scale && !horizontal) {
+    for (const tk of y2Scale.ticks) {
+      if (tk.at < T - 0.5 || tk.at > B + 0.5) continue;
+      tickSegs.push(`M${fmt(R)} ${fmt(tk.at)} h${tickLen}`);
+      const m = measureRichLine(tk.text, tickFontSize, false, 'serif');
+      labels.push({
+        kind: 'tick',
+        text: tk.text,
+        x: Math.min(width - m.width - 2, R + tickLen + 4),
+        y: tk.at - m.height / 2,
+        width: m.width,
+        height: m.height,
+        size: tickFontSize,
+        bold: false,
+        ink: 'axis',
+        color: SYS_INK_PRIMARY,
+        angle: 0,
+        align: 'left',
+      });
+    }
+    if (p.y2Label) {
+      const m = measureRichLine(p.y2Label, axisFontSize, true, 'serif');
+      const cy = T + area.height / 2;
+      const cx = Math.min(width - pad + 4 - m.height / 2, R + tickLen + 4 + maxY2TickW + 12);
+      labels.push({
+        kind: 'axis',
+        text: p.y2Label,
+        x: Math.min(width - m.height - 2, cx - m.height / 2),
+        y: Math.max(2, cy - m.width / 2),
+        width: m.height,
+        height: Math.min(area.height, m.width),
+        size: axisFontSize,
+        bold: true,
+        ink: 'axis',
+        color: SYS_INK_PRIMARY,
+        angle: 90,
+        align: 'center',
       });
     }
   }
@@ -1072,10 +1222,11 @@ export function layoutSystemsPlot(spec: DiagramSpec): DiagramLayout {
   // Line / Scatter plots
   for (let sIdx = 0; sIdx < series.length; sIdx++) {
     const s = series[sIdx];
+    const sScale = s.yAxis === 'right' && y2Scale ? y2Scale : valScale;
     const coords = s.points.map((pt) => ({
       pt,
       x: resolveX(pt.x),
-      y: resolveY(pt.y, pt.x),
+      y: sScale.pos(pt.y),
     }));
 
     const lineCmds: string[] = [];
@@ -1090,11 +1241,11 @@ export function layoutSystemsPlot(spec: DiagramSpec): DiagramLayout {
     const bandCoords = coords.filter((c) => c.pt.band);
     if (bandCoords.length >= 2) {
       const upper = bandCoords
-        .map((c, idx) => `${idx === 0 ? 'M' : 'L'}${fmt(c.x)} ${fmt(valScale.pos(c.pt.band![1]))}`)
+        .map((c, idx) => `${idx === 0 ? 'M' : 'L'}${fmt(c.x)} ${fmt(sScale.pos(c.pt.band![1]))}`)
         .join(' ');
       const lower = [...bandCoords]
         .reverse()
-        .map((c) => `L${fmt(c.x)} ${fmt(valScale.pos(c.pt.band![0]))}`)
+        .map((c) => `L${fmt(c.x)} ${fmt(sScale.pos(c.pt.band![0]))}`)
         .join(' ');
       bands.push(`${upper} ${lower} Z`);
     }
@@ -1126,10 +1277,10 @@ export function layoutSystemsPlot(spec: DiagramSpec): DiagramLayout {
       }
 
       if (c.pt.error && c.pt.error > 0) {
-        const loVal = p.yScale === 'log' ? Math.max(1e-6, c.pt.y - c.pt.error) : c.pt.y - c.pt.error;
+        const loVal = p.yScale === 'log' && s.yAxis !== 'right' ? Math.max(1e-6, c.pt.y - c.pt.error) : c.pt.y - c.pt.error;
         const hiVal = c.pt.y + c.pt.error;
-        const pLo = valScale.pos(loVal);
-        const pHi = valScale.pos(hiVal);
+        const pLo = sScale.pos(loVal);
+        const pHi = sScale.pos(hiVal);
         const cap = 3.5;
         errorStemSegs.push(`M${fmt(c.x)} ${fmt(pLo)} V${fmt(pHi)}`);
         errorCapSegs.push(
@@ -1147,6 +1298,191 @@ export function layoutSystemsPlot(spec: DiagramSpec): DiagramLayout {
         ]);
       }
     }
+  }
+
+  // In-Plot Zoomed Inset Box (IEEE TC / OSDI)
+  let insetData: SysPlotInset | undefined;
+  if (p.inset && xNumericScale) {
+    const ins = p.inset;
+    const hx1 = Math.max(L, Math.min(R, xNumericScale.pos(ins.xDomain[0])));
+    const hx2 = Math.max(L, Math.min(R, xNumericScale.pos(ins.xDomain[1])));
+    const hyTop = Math.max(T, Math.min(B, valScale.pos(ins.yDomain[1])));
+    const hyBot = Math.max(T, Math.min(B, valScale.pos(ins.yDomain[0])));
+    const highlightRect: Rect = {
+      x: Math.min(hx1, hx2),
+      y: Math.min(hyTop, hyBot),
+      width: Math.max(4, Math.abs(hx2 - hx1)),
+      height: Math.max(4, Math.abs(hyBot - hyTop)),
+    };
+
+    const outerW = Math.max(88, Math.min(area.width * 0.56, area.width * ins.widthRatio));
+    const outerH = Math.max(66, Math.min(area.height * 0.56, area.height * ins.heightRatio));
+    const insMargin = 8;
+    let ox = R - outerW - insMargin;
+    let oy = T + insMargin;
+    if (ins.position === 'tl') {
+      ox = L + insMargin;
+      oy = T + insMargin;
+    } else if (ins.position === 'br') {
+      ox = R - outerW - insMargin;
+      oy = B - outerH - insMargin;
+    } else if (ins.position === 'bl') {
+      ox = L + insMargin;
+      oy = B - outerH - insMargin;
+    }
+    const outerRect: Rect = { x: ox, y: oy, width: outerW, height: outerH };
+
+    const insTickFont = 7.4;
+    const insLeftPad = 24;
+    const insRightPad = 7;
+    const insTopPad = ins.label ? 15 : 6;
+    const insBotPad = 14;
+    const plotRect: Rect = {
+      x: ox + insLeftPad,
+      y: oy + insTopPad,
+      width: Math.max(36, outerW - insLeftPad - insRightPad),
+      height: Math.max(28, outerH - insTopPad - insBotPad),
+    };
+
+    const iL = plotRect.x;
+    const iR = plotRect.x + plotRect.width;
+    const iT = plotRect.y;
+    const iB = plotRect.y + plotRect.height;
+
+    const ixScale = buildNumericScale(
+      ins.xDomain,
+      ins.xDomain,
+      p.xScale === 'log',
+      false,
+      iL,
+      iR,
+      2,
+      undefined,
+      p.xUnit
+    );
+    const iyScale = buildNumericScale(
+      ins.yDomain,
+      ins.yDomain,
+      p.yScale === 'log',
+      false,
+      iB,
+      iT,
+      2,
+      p.yFormat,
+      p.yUnit
+    );
+
+    const insTickSegs: string[] = [];
+    const insXTicks: Array<{ text: string; x: number; y: number }> = [];
+    const insYTicks: Array<{ text: string; x: number; y: number }> = [];
+    for (const tk of ixScale.ticks) {
+      if (tk.at < iL - 0.5 || tk.at > iR + 0.5) continue;
+      insTickSegs.push(`M${fmt(tk.at)} ${fmt(iB)} v2.5`);
+      insXTicks.push({ text: tk.text, x: tk.at, y: iB + 8.5 });
+    }
+    for (const tk of iyScale.ticks) {
+      if (tk.at < iT - 0.5 || tk.at > iB + 0.5) continue;
+      insTickSegs.push(`M${fmt(iL - 2.5)} ${fmt(tk.at)} h2.5`);
+      insYTicks.push({ text: tk.text, x: iL - 4, y: tk.at });
+    }
+
+    const insTraces: SysPlotInset['traces'] = [];
+    const insSymbols: SysPlotSymbol[] = [];
+    for (let sIdx = 0; sIdx < series.length; sIdx++) {
+      const s = series[sIdx];
+      if (s.yAxis === 'right') continue;
+      const pts = s.points
+        .filter((pt): pt is typeof pt & { x: number } => typeof pt.x === 'number')
+        .map((pt) => ({
+          pt,
+          x: ixScale.pos(pt.x),
+          y: iyScale.pos(pt.y),
+        }));
+      const lCmds: string[] = [];
+      if (s.connect && pts.length >= 2) {
+        pts.forEach((c, idx) => {
+          lCmds.push(`${idx === 0 ? 'M' : 'L'}${fmt(c.x)} ${fmt(c.y)}`);
+        });
+      }
+      const iBands: string[] = [];
+      const bPts = pts.filter((c) => c.pt.band);
+      if (bPts.length >= 2) {
+        const up = bPts
+          .map((c, idx) => `${idx === 0 ? 'M' : 'L'}${fmt(c.x)} ${fmt(iyScale.pos(c.pt.band![1]))}`)
+          .join(' ');
+        const lo = [...bPts]
+          .reverse()
+          .map((c) => `L${fmt(c.x)} ${fmt(iyScale.pos(c.pt.band![0]))}`)
+          .join(' ');
+        iBands.push(`${up} ${lo} Z`);
+      }
+      insTraces.push({
+        stroke: s.stroke,
+        dash: s.dash,
+        line: lCmds.join(' '),
+        bands: iBands,
+        bandFill: s.fill,
+      });
+      for (const c of pts) {
+        if (s.marker !== 'none') {
+          insSymbols.push({
+            x: c.x,
+            y: c.y,
+            index: sIdx,
+            seriesIndex: sIdx,
+            radius: 2.5,
+            marker: s.marker,
+            fill: s.fill,
+            stroke: s.stroke,
+            hollow: s.hollow,
+            highlight: Boolean(c.pt.highlight),
+          });
+        }
+      }
+    }
+
+    // Two tangent projection rays connecting highlight box corners to outer inset card
+    const hcx = highlightRect.x + highlightRect.width / 2;
+    const hcy = highlightRect.y + highlightRect.height / 2;
+    const ocx = outerRect.x + outerRect.width / 2;
+    const ocy = outerRect.y + outerRect.height / 2;
+    const hxL = highlightRect.x;
+    const hxR = highlightRect.x + highlightRect.width;
+    const hyT = highlightRect.y;
+    const hyB = highlightRect.y + highlightRect.height;
+    const oxL = outerRect.x;
+    const oxR = outerRect.x + outerRect.width;
+    const oyT = outerRect.y;
+    const oyB = outerRect.y + outerRect.height;
+
+    const rays =
+      (ocx >= hcx && ocy <= hcy) || (ocx < hcx && ocy > hcy)
+        ? [
+            { x1: hxL, y1: hyT, x2: oxL, y2: oyT },
+            { x1: hxR, y1: hyB, x2: oxR, y2: oyB },
+          ]
+        : [
+            { x1: hxR, y1: hyT, x2: oxR, y2: oyT },
+            { x1: hxL, y1: hyB, x2: oxL, y2: oyB },
+          ];
+
+    // Keep unused insTickFont referenced cleanly
+    void insTickFont;
+
+    insetData = {
+      highlightRect,
+      outerRect,
+      plotRect,
+      rays,
+      ticksPath: insTickSegs.join(' '),
+      traces: insTraces,
+      symbols: insSymbols,
+      xTicks: insXTicks,
+      yTicks: insYTicks,
+      label: ins.label
+        ? { text: ins.label, x: plotRect.x + plotRect.width / 2, y: outerRect.y + 8 }
+        : undefined,
+    };
   }
 
   // Reference baseline
@@ -1211,7 +1547,8 @@ export function layoutSystemsPlot(spec: DiagramSpec): DiagramLayout {
     headerHeight,
     false,
     legendFontSize,
-    width
+    width,
+    rightAxisSpace
   );
 
   const sysPlot: SystemsPlotData = {
@@ -1235,6 +1572,7 @@ export function layoutSystemsPlot(spec: DiagramSpec): DiagramLayout {
     legendBox,
     legendEntries,
     significance: [],
+    inset: insetData,
   };
 
   return finalizePlotLayout(spec, width, height, headerHeight, sysPlot);
@@ -1248,7 +1586,8 @@ function buildLegendLayout(
   headerHeight: number,
   isBar: boolean,
   fontSize: number,
-  canvasWidth: number
+  canvasWidth: number,
+  rightAxisOffset = 0
 ): { legendBox?: Rect; legendEntries: SysPlotLegendEntry[] } {
   if (legendPos === 'none' || series.length === 0) {
     return { legendEntries: [] };
@@ -1324,7 +1663,7 @@ function buildLegendLayout(
   const boxW = maxW + boxPadX * 2;
   const boxH = measured.length * rowH + boxPadY * 2;
 
-  let boxX = area.x + area.width + 10;
+  let boxX = area.x + area.width + rightAxisOffset + 10;
   let boxY = area.y;
   if (legendPos === 'inside-tr') {
     boxX = area.x + area.width - boxW - 8;
@@ -1366,6 +1705,703 @@ function buildLegendLayout(
     legendBox: { x: boxX, y: boxY, width: boxW, height: boxH },
     legendEntries: entries,
   };
+}
+
+function resolveLaneIndex(ref: number | string, lanes: string[]): number {
+  if (typeof ref === 'number') {
+    return Math.max(0, Math.min(lanes.length - 1, ref));
+  }
+  const idx = lanes.indexOf(ref);
+  return idx >= 0 ? idx : 0;
+}
+
+function isDarkHexColor(hex: string): boolean {
+  const m = /^#([0-9a-f]{6})$/i.exec(hex.trim());
+  if (!m) return false;
+  const r = parseInt(m[1].slice(0, 2), 16);
+  const g = parseInt(m[1].slice(2, 4), 16);
+  const b = parseInt(m[1].slice(4, 6), 16);
+  return 0.299 * r + 0.587 * g + 0.114 * b < 135;
+}
+
+function fitBlockLabel(
+  raw: string,
+  maxWidth: number
+): { text: string; fontSize: number } | null {
+  const trimmed = raw.trim();
+  if (!trimmed || maxWidth < 10) return null;
+  for (const fs of [8.8, 8.0, 7.2]) {
+    const m = measureRichLine(trimmed, fs, true, 'sans');
+    if (m.width <= maxWidth - 3) {
+      return { text: trimmed, fontSize: fs };
+    }
+  }
+  // Truncate cleanly if narrow
+  const fs = 7.2;
+  let cut = trimmed;
+  while (cut.length > 1 && measureRichLine(`${cut}…`, fs, true, 'sans').width > maxWidth - 3) {
+    cut = cut.slice(0, -1);
+  }
+  if (measureRichLine(cut, fs, true, 'sans').width <= maxWidth - 2) {
+    return { text: cut.length < trimmed.length ? `${cut}…` : cut, fontSize: fs };
+  }
+  return null;
+}
+
+/**
+ * Pipeline / Gantt Execution Timeline (`plot.kind === 'timeline'`)
+ * Grounded in MegaScale (NSDI 2024 Fig. 2 & 4), Sarathi-Serve, and FlashInfer (Fig. 6).
+ */
+function layoutTimelinePlot(
+  spec: DiagramSpec,
+  p: Extract<PlotSpec, { kind: 'timeline' }>
+): DiagramLayout {
+  const pad = Math.max(14, Math.min(24, spec.padding ?? 20));
+  const titleFontSize = 13.5;
+  const subtitleFontSize = 10.5;
+  const tickFontSize = 9.5;
+  const axisFontSize = 10.5;
+  const legendFontSize = 9.2;
+
+  const labels: SysPlotLabel[] = [];
+
+  // Title & subtitle
+  let headerY = pad;
+  const titleMetric = spec.title ? measureRichLine(spec.title, titleFontSize, true, 'serif') : null;
+  const subMetric = spec.subtitle
+    ? measureRichLine(spec.subtitle, subtitleFontSize, false, 'serif')
+    : null;
+  let headerHeight = 0;
+  if (titleMetric) headerHeight += titleMetric.height + 4;
+  if (subMetric) headerHeight += subMetric.height + 4;
+  if (headerHeight > 0) headerHeight += 8;
+
+  // Collect unique phases present in blocks for automatic top phase legend strip
+  const phaseOrder: Array<'forward' | 'backward' | 'comm' | 'bubble' | 'prefill' | 'decode' | 'custom'> = [
+    'forward',
+    'backward',
+    'prefill',
+    'decode',
+    'comm',
+    'bubble',
+    'custom',
+  ];
+  const presentPhases = new Map<string, { name: string; fill: string; hatch: SystemsHatchKind }>();
+  for (const blk of p.blocks) {
+    const ph = blk.phase ?? 'custom';
+    if (presentPhases.has(ph)) continue;
+    const tok = SYS_TIMELINE_PHASES[ph];
+    const fill =
+      blk.color ??
+      (ph === 'custom' && blk.role ? getRolePalette(blk.role).leafFill : tok.fill);
+    const hatched = blk.hatched ?? Boolean(tok.defaultHatched);
+    const hatch: SystemsHatchKind = hatched
+      ? isDarkHexColor(fill)
+        ? 'diag-45-white'
+        : 'diag-45-dark'
+      : 'solid';
+    presentPhases.set(ph, { name: tok.label, fill, hatch });
+  }
+  const legendPhases = phaseOrder
+    .filter((ph) => presentPhases.has(ph))
+    .map((ph, idx) => ({
+      index: idx,
+      ...presentPhases.get(ph)!,
+    }));
+  const showPhaseLegend = legendPhases.length >= 2;
+
+  // Measure left lane labels
+  const maxLaneW = Math.max(
+    44,
+    ...p.lanes.map((ln) => measureRichLine(ln, tickFontSize, false, 'serif').width)
+  );
+  const leftMargin = pad + maxLaneW + (p.yLabel ? 26 : 14);
+  const rightMargin = pad + 18;
+
+  const hasMarkerLabels = Boolean(p.markers?.some((m) => Boolean(m.label)));
+  const markerTopReserve = hasMarkerLabels ? 18 : 4;
+  const phaseLegendH = showPhaseLegend ? 26 : 0;
+  const topMargin = pad + headerHeight + phaseLegendH + markerTopReserve;
+  const bottomMargin = pad + 20 + (p.xLabel ? 20 : 4) + (spec.caption ? 18 : 0);
+
+  const laneH = p.height
+    ? Math.max(22, Math.min(36, Math.floor((p.height - topMargin - bottomMargin) / Math.max(1, p.lanes.length))))
+    : 28;
+  const plotH = Math.max(p.lanes.length * laneH, 80);
+
+  const defaultW = p.width ?? 540;
+  const width = Math.max(
+    defaultW,
+    leftMargin + rightMargin + 240,
+    titleMetric ? titleMetric.width + pad * 2 : 0
+  );
+  const height = Math.max(p.height ?? 0, topMargin + plotH + bottomMargin);
+
+  const area: Rect = {
+    x: leftMargin,
+    y: topMargin,
+    width: width - leftMargin - rightMargin,
+    height: height - topMargin - bottomMargin,
+  };
+  const L = area.x;
+  const R = area.x + area.width;
+  const T = area.y;
+  const B = area.y + area.height;
+  const actualLaneH = area.height / Math.max(1, p.lanes.length);
+
+  // Build numeric time scale
+  const tVals: number[] = [];
+  for (const blk of p.blocks) {
+    tVals.push(blk.start, blk.end);
+  }
+  for (const m of p.markers ?? []) tVals.push(m.at);
+  for (const d of p.dependencies ?? []) tVals.push(d.fromTime, d.toTime);
+
+  const rawMin = Math.min(...tVals);
+  const rawMax = Math.max(...tVals);
+  const domain: [number, number] = p.xDomain
+    ? p.xDomain
+    : [rawMin >= 0 && rawMin <= (rawMax - rawMin) * 0.12 ? 0 : rawMin, rawMax > rawMin ? rawMax : rawMin + 1];
+
+  const xScale = buildNumericScale(tVals, domain, false, false, L, R, 6, undefined, p.xUnit);
+
+  // Title & subtitle labels
+  if (spec.title && titleMetric) {
+    labels.push({
+      kind: 'title',
+      text: spec.title,
+      x: Math.max(4, (width - titleMetric.width) / 2),
+      y: headerY,
+      width: titleMetric.width,
+      height: titleMetric.height,
+      size: titleFontSize,
+      bold: true,
+      ink: 'axis',
+      color: SYS_INK_PRIMARY,
+      angle: 0,
+      align: 'center',
+    });
+    headerY += titleMetric.height + 4;
+  }
+  if (spec.subtitle && subMetric) {
+    labels.push({
+      kind: 'subtitle',
+      text: spec.subtitle,
+      x: Math.max(4, (width - subMetric.width) / 2),
+      y: headerY,
+      width: subMetric.width,
+      height: subMetric.height,
+      size: subtitleFontSize,
+      bold: false,
+      ink: 'muted',
+      color: SYS_INK_MUTED,
+      angle: 0,
+      align: 'center',
+    });
+  }
+
+  // Automatic top phase legend strip
+  let legendBox: Rect | undefined;
+  const legendEntries: SysPlotLegendEntry[] = [];
+  if (showPhaseLegend) {
+    const pseudoSeries: SysPlotSeries[] = legendPhases.map((lp, idx) => ({
+      index: idx,
+      name: lp.name,
+      role: 'neutral',
+      fill: lp.fill,
+      stroke: SYS_INK_PRIMARY,
+      hatch: lp.hatch,
+      marker: 'none',
+      hollow: false,
+      dash: '',
+      connect: false,
+      highlight: false,
+      yAxis: 'left',
+      points: [],
+    }));
+    const built = buildLegendLayout(
+      'top',
+      pseudoSeries,
+      area,
+      pad,
+      headerHeight,
+      true,
+      legendFontSize,
+      width
+    );
+    legendBox = built.legendBox;
+    legendEntries.push(...built.legendEntries);
+  }
+
+  // Lane track bands & right-aligned serif lane labels
+  const laneBands: SysTimelineData['laneBands'] = [];
+  const tickSegs: string[] = [];
+  const gridSegs: string[] = [];
+  const tickLen = 4;
+
+  p.lanes.forEach((laneName, idx) => {
+    const ly = T + idx * actualLaneH;
+    laneBands.push({ y: ly, height: actualLaneH, shaded: idx % 2 === 1 });
+    const cy = ly + actualLaneH / 2;
+    const m = measureRichLine(laneName, tickFontSize, false, 'serif');
+    labels.push({
+      kind: 'tick',
+      text: laneName,
+      x: Math.max(2, L - 8 - m.width),
+      y: cy - m.height / 2,
+      width: m.width,
+      height: m.height,
+      size: tickFontSize,
+      bold: false,
+      ink: 'axis',
+      color: SYS_INK_PRIMARY,
+      angle: 0,
+      align: 'right',
+    });
+  });
+
+  // Bottom X-axis ticks & light vertical gridlines
+  for (const tk of xScale.ticks) {
+    if (tk.at < L - 0.5 || tk.at > R + 0.5) continue;
+    tickSegs.push(`M${fmt(tk.at)} ${fmt(B)} v${tickLen}`);
+    if ((p.grid ?? true) && tk.at > L + 1 && tk.at < R - 1) {
+      gridSegs.push(`M${fmt(tk.at)} ${fmt(T)} V${fmt(B)}`);
+    }
+    const m = measureRichLine(tk.text, tickFontSize, false, 'serif');
+    labels.push({
+      kind: 'tick',
+      text: tk.text,
+      x: Math.max(2, Math.min(width - m.width - 2, tk.at - m.width / 2)),
+      y: B + 6,
+      width: m.width,
+      height: m.height,
+      size: tickFontSize,
+      bold: false,
+      ink: 'axis',
+      color: SYS_INK_PRIMARY,
+      angle: 0,
+      align: 'center',
+    });
+  }
+
+  // Axis titles
+  if (p.xLabel) {
+    const m = measureRichLine(p.xLabel, axisFontSize, true, 'serif');
+    labels.push({
+      kind: 'axis',
+      text: p.xLabel,
+      x: Math.max(4, Math.min(width - m.width - 4, L + area.width / 2 - m.width / 2)),
+      y: Math.min(height - m.height - 4, B + 22),
+      width: m.width,
+      height: m.height,
+      size: axisFontSize,
+      bold: true,
+      ink: 'axis',
+      color: SYS_INK_PRIMARY,
+      angle: 0,
+      align: 'center',
+    });
+  }
+  if (p.yLabel) {
+    const m = measureRichLine(p.yLabel, axisFontSize, true, 'serif');
+    const cy = T + area.height / 2;
+    const cx = Math.max(12, pad - 4 + m.height / 2);
+    labels.push({
+      kind: 'axis',
+      text: p.yLabel,
+      x: Math.max(2, cx - m.height / 2),
+      y: Math.max(2, cy - m.width / 2),
+      width: m.height,
+      height: Math.min(area.height, m.width),
+      size: axisFontSize,
+      bold: true,
+      ink: 'axis',
+      color: SYS_INK_PRIMARY,
+      angle: -90,
+      align: 'center',
+    });
+  }
+
+  // Execution blocks (0px horizontal gap between contiguous cells, 0.9px #000000 border)
+  const blockPadY = Math.min(3.5, Math.max(2, actualLaneH * 0.11));
+  const blockH = Math.max(10, actualLaneH - blockPadY * 2);
+  const blocks: SysTimelineBlock[] = p.blocks.map((blk, idx) => {
+    const laneIdx = resolveLaneIndex(blk.lane, p.lanes);
+    const x1 = xScale.pos(blk.start);
+    const x2 = xScale.pos(blk.end);
+    const bx = Math.min(x1, x2);
+    const bw = Math.max(1.5, Math.abs(x2 - x1));
+    const by = T + laneIdx * actualLaneH + blockPadY;
+
+    const ph = blk.phase ?? 'custom';
+    const tok = SYS_TIMELINE_PHASES[ph];
+    const fill =
+      blk.color ??
+      (ph === 'custom' && blk.role ? getRolePalette(blk.role).leafFill : tok.fill);
+    const hatched = blk.hatched ?? Boolean(tok.defaultHatched);
+    const hatch: SystemsHatchKind = hatched
+      ? isDarkHexColor(fill)
+        ? 'diag-45-white'
+        : 'diag-45-dark'
+      : 'solid';
+
+    const fitted = blk.label ? fitBlockLabel(blk.label, bw) : null;
+
+    return {
+      index: idx,
+      laneIndex: laneIdx,
+      x: bx,
+      y: by,
+      width: bw,
+      height: blockH,
+      fill,
+      hatch,
+      dashed: Boolean(blk.dashed),
+      label: fitted?.text,
+      labelFontSize: fitted?.fontSize ?? 8.4,
+    };
+  });
+
+  // Vertical epoch / barrier markers with non-overlapping top white-backed labels
+  const markers: SysTimelineMarker[] = [];
+  const placedMarkerBoxes: Rect[] = [];
+  for (const mk of p.markers ?? []) {
+    const mx = xScale.pos(mk.at);
+    const color = mk.color ?? '#CC0000';
+    const dash = edgeStyleDash(mk.style ?? 'dashed');
+    let labelRect: Rect | undefined;
+    if (mk.label) {
+      const m = measureRichLine(mk.label, 8.2, true, 'sans');
+      const lw = Math.ceil(m.width + 6);
+      const lh = Math.ceil(m.height + 2);
+      const baseX = Math.max(L, Math.min(R - lw, mx - lw / 2));
+      let cand: Rect = { x: baseX, y: T - lh - 3, width: lw, height: lh };
+      if (placedMarkerBoxes.some((pb) => rectsCollide(cand, pb, 1))) {
+        cand = { x: baseX, y: T + 3, width: lw, height: lh };
+      }
+      placedMarkerBoxes.push(cand);
+      labelRect = cand;
+    }
+    markers.push({
+      x: mx,
+      y1: T,
+      y2: B,
+      color,
+      dash,
+      label: mk.label,
+      labelRect,
+    });
+  }
+
+  // Cross-lane dependency arrows
+  const dependencies: SysTimelineDependency[] = (p.dependencies ?? []).map((dep) => {
+    const fl = resolveLaneIndex(dep.fromLane, p.lanes);
+    const tl = resolveLaneIndex(dep.toLane, p.lanes);
+    const x1 = xScale.pos(dep.fromTime);
+    const x2 = xScale.pos(dep.toTime);
+    const fCy = T + fl * actualLaneH + actualLaneH / 2;
+    const tCy = T + tl * actualLaneH + actualLaneH / 2;
+    const dirY = tl > fl ? 1 : tl < fl ? -1 : 0;
+    const y1 = dirY !== 0 ? fCy + dirY * (blockH * 0.42) : fCy;
+    const y2 = dirY !== 0 ? tCy - dirY * (blockH * 0.42) : tCy;
+    return {
+      x1,
+      y1,
+      x2,
+      y2,
+      dash: edgeStyleDash(dep.style ?? 'dashed'),
+    };
+  });
+
+  const axesPath = `M${fmt(L)} ${fmt(T)} H${fmt(R)} V${fmt(B)} H${fmt(L)} Z`;
+  const sysPlot: SystemsPlotData = {
+    area,
+    horizontal: false,
+    isBar: false,
+    isGroupedBar: false,
+    fourSpine: true,
+    showGrid: p.grid ?? true,
+    series: [],
+    labels,
+    gridPath: gridSegs.join(' '),
+    axesPath,
+    ticksPath: tickSegs.join(' '),
+    traces: [],
+    bars: [],
+    symbols: [],
+    errorStems: '',
+    errorCaps: '',
+    legendBox,
+    legendEntries,
+    significance: [],
+    timeline: {
+      laneBands,
+      blocks,
+      markers,
+      dependencies,
+    },
+  };
+
+  return finalizePlotLayout(spec, width, height, headerHeight, sysPlot);
+}
+
+function interpolateHex(c1: string, c2: string, t: number): string {
+  const clamped = Math.max(0, Math.min(1, t));
+  const parse = (h: string) => [
+    parseInt(h.slice(1, 3), 16),
+    parseInt(h.slice(3, 5), 16),
+    parseInt(h.slice(5, 7), 16),
+  ];
+  const a = parse(c1);
+  const b = parse(c2);
+  const r = Math.round(a[0] + (b[0] - a[0]) * clamped);
+  const g = Math.round(a[1] + (b[1] - a[1]) * clamped);
+  const bl = Math.round(a[2] + (b[2] - a[2]) * clamped);
+  return `#${r.toString(16).padStart(2, '0')}${g.toString(16).padStart(2, '0')}${bl.toString(16).padStart(2, '0')}`;
+}
+
+function sampleHeatmapColor(palette: 'diverging' | 'sequential' | 'viridis', t: number): string {
+  const c = Math.max(0, Math.min(1, t));
+  if (palette === 'diverging') {
+    return c < 0.5
+      ? interpolateHex('#2166AC', '#F7F7F7', c * 2)
+      : interpolateHex('#F7F7F7', '#B2182B', (c - 0.5) * 2);
+  }
+  if (palette === 'viridis') {
+    if (c < 0.33) return interpolateHex('#440154', '#31688E', c / 0.33);
+    if (c < 0.66) return interpolateHex('#31688E', '#35B779', (c - 0.33) / 0.33);
+    return interpolateHex('#35B779', '#FDE725', (c - 0.66) / 0.34);
+  }
+  // sequential (print-safe blue)
+  return c < 0.5
+    ? interpolateHex('#F7FBFF', '#6AAED6', c * 2)
+    : interpolateHex('#6AAED6', '#08306B', (c - 0.5) * 2);
+}
+
+/**
+ * Exhaustive IEEE / USENIX Heatmap Plot (`plot.kind === 'heatmap'`).
+ */
+function layoutHeatmapPlot(
+  spec: DiagramSpec,
+  p: Extract<PlotSpec, { kind: 'heatmap' }>
+): DiagramLayout {
+  const pad = Math.max(14, Math.min(24, spec.padding ?? 20));
+  const titleFontSize = 13.5;
+  const subtitleFontSize = 10.5;
+  const tickFontSize = 9.0;
+  const axisFontSize = 10.5;
+
+  const labels: SysPlotLabel[] = [];
+  let headerY = pad;
+  const titleMetric = spec.title ? measureRichLine(spec.title, titleFontSize, true, 'serif') : null;
+  const subMetric = spec.subtitle
+    ? measureRichLine(spec.subtitle, subtitleFontSize, false, 'serif')
+    : null;
+  let headerHeight = 0;
+  if (titleMetric) headerHeight += titleMetric.height + 4;
+  if (subMetric) headerHeight += subMetric.height + 4;
+  if (headerHeight > 0) headerHeight += 8;
+
+  const maxRowW = Math.max(
+    34,
+    ...p.rows.map((r) => measureRichLine(r, tickFontSize, false, 'serif').width)
+  );
+  const leftMargin = pad + maxRowW + (p.yLabel ? 24 : 12);
+  const cbWidth = 12;
+  const rightMargin = pad + cbWidth + 46 + (p.colorbarLabel ? 16 : 0);
+  const topMargin = pad + headerHeight + 8;
+  const bottomMargin = pad + 24 + (p.xLabel ? 20 : 4);
+
+  const cellW = Math.max(26, Math.min(54, Math.floor((p.width ?? 420 - leftMargin - rightMargin) / p.cols.length)));
+  const cellH = Math.max(22, Math.min(44, Math.floor((p.height ?? 300 - topMargin - bottomMargin) / p.rows.length)));
+
+  const plotW = Math.max(120, p.cols.length * cellW);
+  const plotH = Math.max(100, p.rows.length * cellH);
+  const width = Math.max(p.width ?? 0, leftMargin + plotW + rightMargin, titleMetric ? titleMetric.width + pad * 2 : 0);
+  const height = Math.max(p.height ?? 0, topMargin + plotH + bottomMargin);
+
+  const area: Rect = {
+    x: leftMargin,
+    y: topMargin,
+    width: width - leftMargin - rightMargin,
+    height: height - topMargin - bottomMargin,
+  };
+  const cw = area.width / p.cols.length;
+  const ch = area.height / p.rows.length;
+
+  // Compute numeric domain
+  const flatVals: number[] = [];
+  for (const row of p.values) {
+    for (const v of row) {
+      if (v !== null && Number.isFinite(v)) flatVals.push(v);
+    }
+  }
+  const lo = p.valueDomain ? p.valueDomain[0] : flatVals.length > 0 ? Math.min(...flatVals) : 0;
+  const hi = p.valueDomain ? p.valueDomain[1] : flatVals.length > 0 ? Math.max(...flatVals) : 1;
+  const span = Math.max(1e-9, hi - lo);
+
+  if (spec.title && titleMetric) {
+    labels.push({
+      kind: 'title',
+      text: spec.title,
+      x: Math.max(4, (width - titleMetric.width) / 2),
+      y: headerY,
+      width: titleMetric.width,
+      height: titleMetric.height,
+      size: titleFontSize,
+      bold: true,
+      ink: 'axis',
+      color: SYS_INK_PRIMARY,
+      angle: 0,
+      align: 'center',
+    });
+    headerY += titleMetric.height + 4;
+  }
+  if (spec.subtitle && subMetric) {
+    labels.push({
+      kind: 'subtitle',
+      text: spec.subtitle,
+      x: Math.max(4, (width - subMetric.width) / 2),
+      y: headerY,
+      width: subMetric.width,
+      height: subMetric.height,
+      size: subtitleFontSize,
+      bold: false,
+      ink: 'muted',
+      color: SYS_INK_MUTED,
+      angle: 0,
+      align: 'center',
+    });
+  }
+
+  const cells: SysHeatmapCell[] = [];
+  for (let r = 0; r < p.rows.length; r++) {
+    for (let c = 0; c < p.cols.length; c++) {
+      if (p.triangle === 'lower' && c > r) continue;
+      if (p.triangle === 'upper' && c < r) continue;
+      const val = p.values[r]?.[c];
+      if (val === null || val === undefined) continue;
+      const t = (val - lo) / span;
+      const fill = sampleHeatmapColor(p.palette, t);
+      const cellTxt =
+        p.cellLabels?.[r]?.[c] ??
+        (p.showValues ? (Number.isInteger(val) ? String(val) : val.toFixed(2)) : undefined);
+      cells.push({
+        x: area.x + c * cw,
+        y: area.y + r * ch,
+        width: cw,
+        height: ch,
+        fill,
+        label: cellTxt,
+        textColor: isDarkHexColor(fill) ? '#FFFFFF' : '#000000',
+      });
+    }
+  }
+
+  // Row and column tick labels
+  p.rows.forEach((rn, r) => {
+    const m = measureRichLine(rn, tickFontSize, false, 'serif');
+    labels.push({
+      kind: 'tick',
+      text: rn,
+      x: Math.max(2, area.x - 6 - m.width),
+      y: area.y + (r + 0.5) * ch - m.height / 2,
+      width: m.width,
+      height: m.height,
+      size: tickFontSize,
+      bold: false,
+      ink: 'axis',
+      color: SYS_INK_PRIMARY,
+      angle: 0,
+      align: 'right',
+    });
+  });
+  p.cols.forEach((cn, c) => {
+    const m = measureRichLine(cn, tickFontSize, false, 'serif');
+    labels.push({
+      kind: 'tick',
+      text: cn,
+      x: Math.max(2, Math.min(width - m.width - 2, area.x + (c + 0.5) * cw - m.width / 2)),
+      y: area.y + area.height + 6,
+      width: m.width,
+      height: m.height,
+      size: tickFontSize,
+      bold: false,
+      ink: 'axis',
+      color: SYS_INK_PRIMARY,
+      angle: 0,
+      align: 'center',
+    });
+  });
+
+  if (p.xLabel) {
+    const m = measureRichLine(p.xLabel, axisFontSize, true, 'serif');
+    labels.push({
+      kind: 'axis',
+      text: p.xLabel,
+      x: area.x + area.width / 2 - m.width / 2,
+      y: Math.min(height - m.height - 4, area.y + area.height + 22),
+      width: m.width,
+      height: m.height,
+      size: axisFontSize,
+      bold: true,
+      ink: 'axis',
+      color: SYS_INK_PRIMARY,
+      angle: 0,
+      align: 'center',
+    });
+  }
+
+  const cbRect: Rect = {
+    x: area.x + area.width + 12,
+    y: area.y,
+    width: cbWidth,
+    height: area.height,
+  };
+  const stops = [0, 0.25, 0.5, 0.75, 1].map((t) => ({
+    offset: Math.round(t * 100),
+    color: sampleHeatmapColor(p.palette, 1 - t),
+  }));
+  const cbTicks = [
+    { y: cbRect.y, text: formatTickValue(hi) },
+    { y: cbRect.y + cbRect.height / 2, text: formatTickValue((lo + hi) / 2) },
+    { y: cbRect.y + cbRect.height, text: formatTickValue(lo) },
+  ];
+
+  const axesPath = `M${fmt(area.x)} ${fmt(area.y)} H${fmt(area.x + area.width)} V${fmt(area.y + area.height)} H${fmt(area.x)} Z`;
+  const sysPlot: SystemsPlotData = {
+    area,
+    horizontal: false,
+    isBar: false,
+    isGroupedBar: false,
+    fourSpine: true,
+    showGrid: false,
+    series: [],
+    labels,
+    gridPath: '',
+    axesPath,
+    ticksPath: '',
+    traces: [],
+    bars: [],
+    symbols: [],
+    errorStems: '',
+    errorCaps: '',
+    legendEntries: [],
+    significance: [],
+    heatmap: {
+      cells,
+      colorbar: {
+        rect: cbRect,
+        stops,
+        ticks: cbTicks,
+        label: p.colorbarLabel
+          ? { text: p.colorbarLabel, x: cbRect.x + cbRect.width + 34, y: cbRect.y + cbRect.height / 2 }
+          : undefined,
+      },
+    },
+  };
+
+  return finalizePlotLayout(spec, width, height, headerHeight, sysPlot);
 }
 
 function finalizePlotLayout(
@@ -1548,11 +2584,157 @@ export function renderSystemsPlotBody(
     `<rect x="${fmt(sysPlot.area.x)}" y="${fmt(sysPlot.area.y)}" width="${fmt(sysPlot.area.width)}" height="${fmt(sysPlot.area.height)}" fill="${SYS_CANVAS_BG}"/>`
   );
 
+  // Timeline lane track bands (alternating subtle shading + crisp dividers)
+  if (sysPlot.timeline) {
+    for (const band of sysPlot.timeline.laneBands) {
+      if (band.shaded) {
+        bodyParts.push(
+          `<rect x="${fmt(sysPlot.area.x)}" y="${fmt(band.y)}" width="${fmt(sysPlot.area.width)}" height="${fmt(band.height)}" fill="#F8F9FA" stroke="none"/>`
+        );
+      }
+      if (band.y > sysPlot.area.y + 0.5) {
+        bodyParts.push(
+          `<line x1="${fmt(sysPlot.area.x)}" y1="${fmt(band.y)}" x2="${fmt(sysPlot.area.x + sysPlot.area.width)}" y2="${fmt(band.y)}" stroke="#E5E7EB" stroke-width="0.6"/>`
+        );
+      }
+    }
+  }
+
   // Dashed #9CA3AF gridlines
   if (sysPlot.gridPath) {
     bodyParts.push(
       `<path d="${sysPlot.gridPath}" fill="none" stroke="#9CA3AF" stroke-width="0.65" stroke-dasharray="2.5 2.5" stroke-opacity="0.75"/>`
     );
+  }
+
+  // Heatmap cells + colorbar
+  if (sysPlot.heatmap) {
+    for (const cell of sysPlot.heatmap.cells) {
+      bodyParts.push(
+        `<rect x="${fmt(cell.x)}" y="${fmt(cell.y)}" width="${fmt(cell.width)}" height="${fmt(cell.height)}" fill="${cell.fill}" stroke="#000000" stroke-width="0.6"/>`
+      );
+      if (cell.label) {
+        bodyParts.push(
+          renderRichLineSvg(cell.label, cell.x + cell.width / 2, cell.y + cell.height / 2, {
+            fontSize: 8.2,
+            fontFamily: SYS_SANS_FONT,
+            fontWeight: 600,
+            fill: cell.textColor,
+            align: 'center',
+          })
+        );
+      }
+    }
+    const cb = sysPlot.heatmap.colorbar;
+    if (cb) {
+      const gradId = `${idPrefix}hm-cb`;
+      const stopXml = cb.stops
+        .map((st) => `<stop offset="${st.offset}%" stop-color="${st.color}"/>`)
+        .join('');
+      defsParts.push(
+        `<linearGradient id="${escapeXml(gradId)}" x1="0" y1="0" x2="0" y2="1">${stopXml}</linearGradient>`
+      );
+      bodyParts.push(
+        `<rect x="${fmt(cb.rect.x)}" y="${fmt(cb.rect.y)}" width="${fmt(cb.rect.width)}" height="${fmt(cb.rect.height)}" fill="url(#${escapeXml(gradId)})" stroke="${SYS_INK_PRIMARY}" stroke-width="0.8"/>`
+      );
+      for (const tk of cb.ticks) {
+        bodyParts.push(
+          `<line x1="${fmt(cb.rect.x + cb.rect.width)}" y1="${fmt(tk.y)}" x2="${fmt(cb.rect.x + cb.rect.width + 3)}" y2="${fmt(tk.y)}" stroke="${SYS_INK_PRIMARY}" stroke-width="0.8"/>`
+        );
+        bodyParts.push(
+          renderRichLineSvg(tk.text, cb.rect.x + cb.rect.width + 5, tk.y, {
+            fontSize: 8.4,
+            fontFamily: SYS_SERIF_FONT,
+            fontWeight: 400,
+            fill: SYS_INK_PRIMARY,
+            align: 'left',
+          })
+        );
+      }
+      if (cb.label) {
+        const inner = renderRichLineSvg(cb.label.text, 0, 0, {
+          fontSize: 9.0,
+          fontFamily: SYS_SERIF_FONT,
+          fontWeight: 700,
+          fill: SYS_INK_PRIMARY,
+          align: 'center',
+        });
+        bodyParts.push(
+          `<g transform="translate(${fmt(cb.label.x)}, ${fmt(cb.label.y)}) rotate(90)">${inner}</g>`
+        );
+      }
+    }
+  }
+
+  // Timeline execution blocks, dependency arrows, and epoch markers
+  if (sysPlot.timeline) {
+    for (const blk of sysPlot.timeline.blocks) {
+      const blkFill = ensureHatchFill(100 + blk.index, blk.fill, blk.hatch);
+      const dashAttr = blk.dashed ? ' stroke-dasharray="3 2"' : '';
+      bodyParts.push(
+        `<rect x="${fmt(blk.x)}" y="${fmt(blk.y)}" width="${fmt(blk.width)}" height="${fmt(blk.height)}" fill="${blkFill}" stroke="${SYS_INK_PRIMARY}" stroke-width="0.9"${dashAttr}/>`
+      );
+      if (blk.label) {
+        const txtFill = isDarkHexColor(blk.fill) && blk.hatch === 'solid' ? '#FFFFFF' : SYS_INK_PRIMARY;
+        bodyParts.push(
+          renderRichLineSvg(blk.label, blk.x + blk.width / 2, blk.y + blk.height / 2, {
+            fontSize: blk.labelFontSize,
+            fontFamily: SYS_SANS_FONT,
+            fontWeight: 700,
+            fill: txtFill,
+            align: 'center',
+          })
+        );
+      }
+    }
+
+    // Cross-lane dependency arrows with crisp inline arrowheads
+    for (const dep of sysPlot.timeline.dependencies) {
+      const dx = dep.x2 - dep.x1;
+      const dy = dep.y2 - dep.y1;
+      const dist = Math.hypot(dx, dy);
+      if (dist < 1) continue;
+      const ux = dx / dist;
+      const uy = dy / dist;
+      const headLen = 5.5;
+      const halfW = 2.4;
+      const lineEndX = dep.x2 - ux * (headLen * 0.7);
+      const lineEndY = dep.y2 - uy * (headLen * 0.7);
+      const dashAttr = dep.dash ? ` stroke-dasharray="${dep.dash}"` : '';
+      bodyParts.push(
+        `<line x1="${fmt(dep.x1)}" y1="${fmt(dep.y1)}" x2="${fmt(lineEndX)}" y2="${fmt(lineEndY)}" stroke="#1A1A1A" stroke-width="1.0"${dashAttr}/>`
+      );
+      const bx = dep.x2 - ux * headLen;
+      const by = dep.y2 - uy * headLen;
+      const px = -uy * halfW;
+      const py = ux * halfW;
+      bodyParts.push(
+        `<polygon points="${fmt(dep.x2)},${fmt(dep.y2)} ${fmt(bx + px)},${fmt(by + py)} ${fmt(bx - px)},${fmt(by - py)}" fill="#1A1A1A" stroke="none"/>`
+      );
+    }
+
+    // Vertical epoch / barrier markers
+    for (const mk of sysPlot.timeline.markers) {
+      const dashAttr = mk.dash ? ` stroke-dasharray="${mk.dash}"` : '';
+      bodyParts.push(
+        `<line x1="${fmt(mk.x)}" y1="${fmt(mk.y1)}" x2="${fmt(mk.x)}" y2="${fmt(mk.y2)}" stroke="${mk.color}" stroke-width="1.1"${dashAttr}/>`
+      );
+      if (mk.label && mk.labelRect) {
+        const lr = mk.labelRect;
+        bodyParts.push(
+          `<rect x="${fmt(lr.x)}" y="${fmt(lr.y)}" width="${fmt(lr.width)}" height="${fmt(lr.height)}" fill="#FFFFFF" stroke="${mk.color}" stroke-width="0.65"/>`
+        );
+        bodyParts.push(
+          renderRichLineSvg(mk.label, lr.x + lr.width / 2, lr.y + lr.height / 2, {
+            fontSize: 8.2,
+            fontFamily: SYS_SANS_FONT,
+            fontWeight: 700,
+            fill: mk.color,
+            align: 'center',
+          })
+        );
+      }
+    }
   }
 
   // Confidence bands (behind lines)
@@ -1607,7 +2789,7 @@ export function renderSystemsPlotBody(
     );
   }
 
-  // 4-spine closed box frame (line/scatter) or 2-spine L-frame (bars) + ticks
+  // 4-spine closed box frame (line/scatter/timeline/heatmap) or 2-spine L-frame (bars) + ticks
   bodyParts.push(
     `<path d="${sysPlot.axesPath}" fill="none" stroke="${SYS_INK_PRIMARY}" stroke-width="0.95"/>`
   );
@@ -1615,6 +2797,101 @@ export function renderSystemsPlotBody(
     bodyParts.push(
       `<path d="${sysPlot.ticksPath}" fill="none" stroke="${SYS_INK_PRIMARY}" stroke-width="0.85"/>`
     );
+  }
+
+  // In-Plot Zoomed Inset Box (IEEE TC / OSDI)
+  if (sysPlot.inset) {
+    const ins = sysPlot.inset;
+    const hr = ins.highlightRect;
+    const or = ins.outerRect;
+    const pr = ins.plotRect;
+    const clipId = `${idPrefix}inset-clip`;
+
+    defsParts.push(
+      `<clipPath id="${escapeXml(clipId)}"><rect x="${fmt(pr.x)}" y="${fmt(pr.y)}" width="${fmt(pr.width)}" height="${fmt(pr.height)}"/></clipPath>`
+    );
+
+    // Highlight box on main plot
+    bodyParts.push(
+      `<rect x="${fmt(hr.x)}" y="${fmt(hr.y)}" width="${fmt(hr.width)}" height="${fmt(hr.height)}" fill="none" stroke="#444444" stroke-width="0.85" stroke-dasharray="3.5 2.5"/>`
+    );
+
+    // Two dashed projection rays connecting highlight box to inset card
+    for (const ray of ins.rays) {
+      bodyParts.push(
+        `<line x1="${fmt(ray.x1)}" y1="${fmt(ray.y1)}" x2="${fmt(ray.x2)}" y2="${fmt(ray.y2)}" stroke="#666666" stroke-width="0.8" stroke-dasharray="3 2"/>`
+      );
+    }
+
+    // Opaque white inset card
+    bodyParts.push(
+      `<rect x="${fmt(or.x)}" y="${fmt(or.y)}" width="${fmt(or.width)}" height="${fmt(or.height)}" fill="#FFFFFF" stroke="#666666" stroke-width="0.6"/>`
+    );
+
+    // Clipped inset data traces & markers
+    const clippedParts: string[] = [];
+    for (const tr of ins.traces) {
+      for (const band of tr.bands) {
+        clippedParts.push(
+          `<path d="${band}" fill="${tr.bandFill}" fill-opacity="0.16" stroke="none"/>`
+        );
+      }
+      if (tr.line) {
+        const dashAttr = tr.dash ? ` stroke-dasharray="${tr.dash}"` : '';
+        clippedParts.push(
+          `<path d="${tr.line}" fill="none" stroke="${tr.stroke}" stroke-width="1.35" stroke-linejoin="miter"${dashAttr}/>`
+        );
+      }
+    }
+    for (const sym of ins.symbols) {
+      clippedParts.push(
+        renderMarkerGlyph(sym.x, sym.y, sym.radius, sym.marker, sym.fill, sym.stroke, sym.hollow)
+      );
+    }
+    bodyParts.push(`<g clip-path="url(#${escapeXml(clipId)})">${clippedParts.join('')}</g>`);
+
+    // Crisp 0.9px #000000 4-spine inset sub-plot frame + miniature ticks
+    bodyParts.push(
+      `<rect x="${fmt(pr.x)}" y="${fmt(pr.y)}" width="${fmt(pr.width)}" height="${fmt(pr.height)}" fill="none" stroke="${SYS_INK_PRIMARY}" stroke-width="0.9"/>`
+    );
+    if (ins.ticksPath) {
+      bodyParts.push(
+        `<path d="${ins.ticksPath}" fill="none" stroke="${SYS_INK_PRIMARY}" stroke-width="0.75"/>`
+      );
+    }
+    for (const xt of ins.xTicks) {
+      bodyParts.push(
+        renderRichLineSvg(xt.text, xt.x, xt.y, {
+          fontSize: 7.4,
+          fontFamily: SYS_SERIF_FONT,
+          fontWeight: 400,
+          fill: SYS_INK_PRIMARY,
+          align: 'center',
+        })
+      );
+    }
+    for (const yt of ins.yTicks) {
+      bodyParts.push(
+        renderRichLineSvg(yt.text, yt.x, yt.y, {
+          fontSize: 7.4,
+          fontFamily: SYS_SERIF_FONT,
+          fontWeight: 400,
+          fill: SYS_INK_PRIMARY,
+          align: 'center',
+        }).replace('text-anchor="middle"', 'text-anchor="end"')
+      );
+    }
+    if (ins.label) {
+      bodyParts.push(
+        renderRichLineSvg(ins.label.text, ins.label.x, ins.label.y, {
+          fontSize: 7.8,
+          fontFamily: SYS_SANS_FONT,
+          fontWeight: 700,
+          fill: SYS_INK_PRIMARY,
+          align: 'center',
+        })
+      );
+    }
   }
 
   // Significance brackets
