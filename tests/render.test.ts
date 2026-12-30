@@ -258,3 +258,35 @@ describe('theme contrast (WCAG)', () => {
     expect(failures).toEqual([]);
   });
 });
+
+describe('publication graphic grammars', () => {
+  const sample = `groups:
+  - { id: g1, label: Stage A, role: input, style: solid }
+nodes:
+  - { id: a, label: Encoder, role: encoder, group: g1 }
+  - { id: b, label: Decoder, role: decoder }
+edges:
+  - { from: a, to: b, label: z }`;
+
+  it('gives ieee, minimal-mono, nature, and neurips distinct structural SVG grammars', async () => {
+    const layout = await layoutOf(sample);
+    const ieee = exportStandaloneSvg(layout, { themeOverride: 'ieee' });
+    const mono = exportStandaloneSvg(layout, { themeOverride: 'minimal-mono' });
+    const nature = exportStandaloneSvg(layout, { themeOverride: 'nature' });
+    const neurips = exportStandaloneSvg(layout, { themeOverride: 'neurips' });
+
+    for (const svg of [ieee, mono, nature, neurips]) {
+      assertPureSvg(svg, layout.width, layout.height);
+    }
+    // IEEE: B&W hatch pattern + legend-cutout sharp frame
+    expect(ieee).toContain('pf-ieee-hatch-diag');
+    // Minimal Mono (MIT Press): open top-rule line + uppercase tracked header + chevron marker
+    expect(mono).toContain('STAGE A');
+    expect(mono).toContain('letter-spacing="0.9"');
+    expect(mono).toContain('M 2.0 1.8 L 8.2 5 L 2.0 8.2');
+    // Nature: borderless color blocks + stroke-free background band
+    expect(nature).toContain('fill-opacity="0.78" stroke="none"');
+    // NeurIPS: TikZ Stealth marker
+    expect(neurips).toContain('M 0.6 1.8 L 9.2 5 L 0.6 8.2 L 2.8 5 z');
+  });
+});

@@ -12,6 +12,10 @@ export interface RolePalette {
   groupLabel: string;
 }
 
+export type ArrowStyle = 'stealth' | 'latex' | 'chevron';
+export type GroupChrome = 'box' | 'legend-border' | 'top-rule' | 'band';
+export type NodeChromeMode = 'stroked' | 'borderless' | 'hatched';
+
 export interface ThemeDefinition {
   id: ThemeId;
   name: string;
@@ -19,6 +23,10 @@ export interface ThemeDefinition {
   category: 'paper' | 'readme';
   isDark: boolean;
   cardStyle: CardStyle;
+  arrowStyle?: ArrowStyle;
+  edgeBendRadius?: number;
+  groupChrome?: GroupChrome;
+  nodeChrome?: NodeChromeMode;
   canvasPattern?: 'none' | 'grid' | 'dots';
   patternColor?: string;
   surfaceFill: string; // clean inner body surface for header-band / left-accent / editorial / glass cards
@@ -433,16 +441,20 @@ export const THEMES: Record<ThemeId, ThemeDefinition> = {
     category: 'paper',
     isDark: false,
     cardStyle: 'soft-tint',
+    arrowStyle: 'stealth',
+    edgeBendRadius: 6,
+    groupChrome: 'box',
+    nodeChrome: 'stroked',
     canvasPattern: 'none',
     surfaceFill: '#FFFFFF',
     surfaceBorder: '#CBD5E1',
-    description: 'Classic colorblind-safe tinted academic blocks for NeurIPS / ICML / ICLR',
+    description: 'Muted academic pastel washes, subtle rounded corners, and TikZ Stealth arrows (NeurIPS / ICLR)',
     background: '#FFFFFF',
     titleColor: '#0F172A',
     subtitleColor: '#475569',
     fontFamily: SANS,
     monoFontFamily: MONO,
-    borderRadius: 4,
+    borderRadius: 5,
     nodeStrokeWidth: 1.05,
     edgeColor: '#334155',
     edgeWidth: 1.15,
@@ -486,17 +498,21 @@ export const THEMES: Record<ThemeId, ThemeDefinition> = {
     category: 'paper',
     isDark: false,
     cardStyle: 'soft-tint',
+    arrowStyle: 'stealth',
+    edgeBendRadius: 6,
+    groupChrome: 'band',
+    nodeChrome: 'borderless',
     canvasPattern: 'none',
     surfaceFill: '#FFFFFF',
     surfaceBorder: '#D6D3D1',
-    description: 'Warm editorial academic palette, serif typography, and hairline vector strokes',
+    description: 'Borderless editorial color blocks, open tinted bands, and clean sans-serif (Nature / Distill)',
     background: '#FFFFFF',
     titleColor: '#1C1917',
     subtitleColor: '#57534E',
-    fontFamily: SERIF,
+    fontFamily: SANS,
     monoFontFamily: MONO,
-    borderRadius: 3,
-    nodeStrokeWidth: 1.0,
+    borderRadius: 4,
+    nodeStrokeWidth: 0.9,
     edgeColor: '#44403C',
     edgeWidth: 1.1,
     edgeLabelBg: '#FFFFFF',
@@ -512,19 +528,23 @@ export const THEMES: Record<ThemeId, ThemeDefinition> = {
     category: 'paper',
     isDark: false,
     cardStyle: 'soft-tint',
+    arrowStyle: 'latex',
+    edgeBendRadius: 0,
+    groupChrome: 'legend-border',
+    nodeChrome: 'hatched',
     canvasPattern: 'none',
     surfaceFill: '#FFFFFF',
     surfaceBorder: '#9CA3AF',
-    description: 'High-contrast serif typography engineered for 2-column print & B&W legibility',
+    description: 'Sharp 90° engineering schematics, B&W print hatch patterns, legend-cutout frames, and serif ink',
     background: '#FFFFFF',
     titleColor: '#111827',
     subtitleColor: '#4B5563',
     fontFamily: SERIF,
     monoFontFamily: MONO,
-    borderRadius: 2,
+    borderRadius: 0,
     nodeStrokeWidth: 1.05,
-    edgeColor: '#1F2937',
-    edgeWidth: 1.1,
+    edgeColor: '#111827',
+    edgeWidth: 1.05,
     edgeLabelBg: '#FFFFFF',
     edgeLabelBorder: '#D1D5DB',
     edgeLabelText: '#111827',
@@ -549,19 +569,23 @@ export const THEMES: Record<ThemeId, ThemeDefinition> = {
     category: 'paper',
     isDark: false,
     cardStyle: 'soft-tint',
+    arrowStyle: 'chevron',
+    edgeBendRadius: 0,
+    groupChrome: 'top-rule',
+    nodeChrome: 'stroked',
     canvasPattern: 'none',
     surfaceFill: '#FFFFFF',
     surfaceBorder: '#D4D4D8',
-    description: 'MIT Press / TikZ monochrome with crisp hairline ink and a single vermilion accent',
+    description: 'MIT Press / Swiss grid: open top-rule sections, sharp 90° hairlines, open chevron arrows, single vermilion accent',
     background: '#FFFFFF',
     titleColor: '#09090B',
     subtitleColor: '#52525B',
     fontFamily: SANS,
     monoFontFamily: MONO,
-    borderRadius: 2,
-    nodeStrokeWidth: 1.05,
+    borderRadius: 0,
+    nodeStrokeWidth: 0.9,
     edgeColor: '#18181B',
-    edgeWidth: 1.1,
+    edgeWidth: 0.95,
     edgeLabelBg: '#FFFFFF',
     edgeLabelBorder: '#E4E4E7',
     edgeLabelText: '#18181B',

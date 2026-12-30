@@ -137,32 +137,83 @@ function leftAccentBarPath(x: number, y: number, barW: number, h: number, r: num
   );
 }
 
+function hatchPatternId(theme: ThemeDefinition, kind: 'diag' | 'cross' | 'dots', prefix = ''): string {
+  return `${svgIdPrefix(prefix)}pf-${theme.id}-hatch-${kind}`;
+}
+
+function hatchKindForRole(role: SemanticRole): 'diag' | 'cross' | 'dots' | null {
+  if (role === 'encoder' || role === 'freeze') return 'diag';
+  if (role === 'attention' || role === 'loss') return 'cross';
+  if (role === 'decoder' || role === 'memory' || role === 'accent') return 'dots';
+  return null;
+}
+
 function buildMarkerDefs(
   theme: ThemeDefinition,
   edges: PositionedEdge[],
   prefix = '',
-  includeBgPattern = true
+  includeBgPattern = true,
+  includeHatches = false
 ): string {
   const markers = new Map<string, string>();
+  const arrowStyle = theme.arrowStyle ?? 'stealth';
   for (const { spec } of edges) {
     if (spec.arrow === 'none') continue;
     const key = spec.role ?? 'default';
     const color = spec.role ? getRolePalette(theme, spec.role).stroke : theme.edgeColor;
     // Two explicit markers instead of SVG2-only orient="auto-start-reverse"
-    // Sleek TikZ Stealth tapered arrowheads (crisp technical publication look)
     for (const end of spec.arrow === 'both' ? (['end', 'start'] as const) : (['end'] as const)) {
       const id = markerId(theme, key, end, prefix);
-      const [refX, d] =
-        end === 'end'
-          ? ['8.4', 'M 0.6 1.8 L 9.2 5 L 0.6 8.2 L 2.8 5 z']
-          : ['1.6', 'M 9.4 1.8 L 0.8 5 L 9.4 8.2 L 7.2 5 z'];
-      markers.set(
-        id,
-        `<marker id="${id}" viewBox="0 0 10 10" refX="${refX}" refY="5" markerWidth="6" markerHeight="6" orient="auto">` +
-          `<path d="${d}" fill="${color}"/>` +
-          `</marker>`
-      );
+      if (arrowStyle === 'chevron') {
+        const [refX, d] =
+          end === 'end'
+            ? ['8.0', 'M 2.0 1.8 L 8.2 5 L 2.0 8.2']
+            : ['2.0', 'M 8.0 1.8 L 1.8 5 L 8.0 8.2'];
+        markers.set(
+          id,
+          `<marker id="${id}" viewBox="0 0 10 10" refX="${refX}" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">` +
+            `<path d="${d}" fill="none" stroke="${color}" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/>` +
+            `</marker>`
+        );
+      } else if (arrowStyle === 'latex') {
+        const [refX, d] =
+          end === 'end'
+            ? ['8.8', 'M 0.5 2.1 L 9.4 5 L 0.5 7.9 z']
+            : ['1.2', 'M 9.5 2.1 L 0.6 5 L 9.5 7.9 z'];
+        markers.set(
+          id,
+          `<marker id="${id}" viewBox="0 0 10 10" refX="${refX}" refY="5" markerWidth="6.2" markerHeight="6.2" orient="auto">` +
+            `<path d="${d}" fill="${color}"/>` +
+            `</marker>`
+        );
+      } else {
+        const [refX, d] =
+          end === 'end'
+            ? ['8.4', 'M 0.6 1.8 L 9.2 5 L 0.6 8.2 L 2.8 5 z']
+            : ['1.6', 'M 9.4 1.8 L 0.8 5 L 9.4 8.2 L 7.2 5 z'];
+        markers.set(
+          id,
+          `<marker id="${id}" viewBox="0 0 10 10" refX="${refX}" refY="5" markerWidth="6" markerHeight="6" orient="auto">` +
+            `<path d="${d}" fill="${color}"/>` +
+            `</marker>`
+        );
+      }
     }
+  }
+
+  let hatchDefs = '';
+  if (includeHatches && theme.nodeChrome === 'hatched') {
+    const ink = theme.edgeColor;
+    hatchDefs =
+      `<pattern id="${hatchPatternId(theme, 'diag', prefix)}" width="7" height="7" patternUnits="userSpaceOnUse">` +
+      `<path d="M -1 7 L 7 -1 M 0 8 L 8 0" fill="none" stroke="${ink}" stroke-opacity="0.11" stroke-width="0.8"/>` +
+      `</pattern>` +
+      `<pattern id="${hatchPatternId(theme, 'cross', prefix)}" width="7" height="7" patternUnits="userSpaceOnUse">` +
+      `<path d="M 0 7 L 7 0 M 0 0 L 7 7" fill="none" stroke="${ink}" stroke-opacity="0.10" stroke-width="0.7"/>` +
+      `</pattern>` +
+      `<pattern id="${hatchPatternId(theme, 'dots', prefix)}" width="6" height="6" patternUnits="userSpaceOnUse">` +
+      `<circle cx="3" cy="3" r="0.75" fill="${ink}" fill-opacity="0.16"/>` +
+      `</pattern>`;
   }
 
   let bgPattern = '';
@@ -179,7 +230,7 @@ function buildMarkerDefs(
       `</pattern>`;
   }
 
-  return `<defs>${[...markers.values()].join('')}${bgPattern}</defs>`;
+  return `<defs>${[...markers.values()].join('')}${hatchDefs}${bgPattern}</defs>`;
 }
 
 function renderGroup(
@@ -193,7 +244,8 @@ function renderGroup(
   const isSelected = Boolean(
     opts.interactive && opts.selectedType === 'group' && opts.selectedId === spec.id
   );
-  const radius = Math.max(4, theme.borderRadius + 1);
+  const groupChrome = theme.groupChrome ?? 'box';
+  const radius = groupChrome === 'legend-border' || groupChrome === 'top-rule' ? 0 : Math.max(4, theme.borderRadius + 1);
 
   const strokeDash =
     spec.style === 'dashed'
@@ -233,6 +285,29 @@ function renderGroup(
         strokeWidth + 0.25
       )}" stroke-linecap="round" stroke-linejoin="round" ${strokeDash}/>`
     );
+  } else if (groupChrome === 'top-rule') {
+    // MIT Press / Swiss monograph: open hairline section rule at top, NO enclosing box cage
+    parts.push(
+      `<line x1="${fmt(x)}" y1="${fmt(y + 24)}" x2="${fmt(x + width)}" y2="${fmt(y + 24)}" stroke="${
+        isSelected ? '#2563EB' : theme.edgeColor
+      }" stroke-opacity="${spec.style === 'dashed' ? '0.45' : '0.8'}" stroke-width="0.9" ${strokeDash}/>`
+    );
+  } else if (groupChrome === 'band') {
+    // Nature / Distill editorial: quiet tinted surface band with zero dashed cage
+    parts.push(
+      `<rect x="${fmt(x)}" y="${fmt(y)}" width="${fmt(width)}" height="${fmt(
+        height
+      )}" rx="${radius}" ry="${radius}" fill="${pal.groupBg}" fill-opacity="0.78" stroke="none"/>`
+    );
+  } else if (groupChrome === 'legend-border') {
+    // IEEE / IEC schematic frame: sharp 90° border starting at y + 10 so title breaks the top edge
+    parts.push(
+      `<rect x="${fmt(x)}" y="${fmt(y + 10)}" width="${fmt(width)}" height="${fmt(
+        Math.max(12, height - 10)
+      )}" fill="none" stroke="${isSelected ? '#2563EB' : theme.edgeColor}" stroke-opacity="0.75" stroke-width="${
+        isSelected ? 2.0 : 0.9
+      }" ${strokeDash}/>`
+    );
   } else {
     parts.push(
       `<rect x="${fmt(x)}" y="${fmt(y)}" width="${fmt(width)}" height="${fmt(
@@ -257,16 +332,77 @@ function renderGroupHeader(
 ): string {
   const { spec, x, y, width } = group;
   const pal = getRolePalette(theme, spec.role);
+  const groupChrome = theme.groupChrome ?? 'box';
   const kind = fontKindOf(theme.fontFamily);
+  const parts: string[] = [
+    opts.cleanForExport ? '<g>' : `<g data-pf-type="group" data-pf-id="${escapeXml(spec.id)}">`,
+  ];
+
+  if (groupChrome === 'legend-border') {
+    // Classic IEEE schematic legend interrupting the top border line at y + 10
+    const titleW = measureRichLine(spec.label, 11, true, kind).width;
+    parts.push(
+      `<rect x="${fmt(x + 9)}" y="${fmt(y + 2)}" width="${fmt(titleW + 10)}" height="16" fill="${theme.background}" stroke="none"/>`
+    );
+    parts.push(
+      renderRichLineSvg(spec.label, x + 14, y + 10, {
+        fontSize: 11,
+        fontFamily: theme.fontFamily,
+        fontWeight: 600,
+        fill: theme.titleColor,
+        align: 'left',
+      })
+    );
+    if (spec.badge) {
+      const bw = measureRichLine(spec.badge, 10, true, 'mono').width;
+      parts.push(
+        `<rect x="${fmt(x + width - bw - 16)}" y="${fmt(y + 2)}" width="${fmt(bw + 10)}" height="16" fill="${theme.background}" stroke="none"/>`
+      );
+      parts.push(
+        `<text x="${fmt(x + width - 11)}" y="${fmt(baselineFor(y + 10, 10))}" text-anchor="end" font-family="${escapeXml(
+          theme.monoFontFamily
+        )}" font-size="10" font-weight="600" fill="${theme.titleColor}">${escapeXml(spec.badge)}</text>`
+      );
+    }
+    parts.push(`</g>`);
+    return parts.join('');
+  }
+
+  if (groupChrome === 'top-rule') {
+    // MIT Press / Swiss uppercase tracked section header resting cleanly above the top rule
+    const upperLabel = spec.label.includes('$') ? spec.label : spec.label.toUpperCase();
+    parts.push(
+      spec.label.includes('$')
+        ? renderRichLineSvg(spec.label, x + 2, y + 12, {
+            fontSize: 10.5,
+            fontFamily: theme.fontFamily,
+            fontWeight: 600,
+            fill: theme.titleColor,
+            align: 'left',
+          })
+        : `<text x="${fmt(x + 2)}" y="${fmt(baselineFor(y + 12, 10))}" text-anchor="start" font-family="${escapeXml(
+            theme.fontFamily
+          )}" font-size="10" font-weight="600" letter-spacing="0.9" fill="${theme.titleColor}">${escapeXml(
+            upperLabel
+          )}</text>`
+    );
+    if (spec.badge) {
+      parts.push(
+        `<text x="${fmt(x + width - 2)}" y="${fmt(baselineFor(y + 12, 10))}" text-anchor="end" font-family="${escapeXml(
+          theme.monoFontFamily
+        )}" font-size="10" font-weight="600" fill="${theme.subtitleColor}">${escapeXml(spec.badge)}</text>`
+      );
+    }
+    parts.push(`</g>`);
+    return parts.join('');
+  }
+
   const titleBox = {
     x: x + 8,
     y: y + 9,
     width: measureRichLine(spec.label, 11.5, true, kind).width + 8,
     height: 18,
   };
-  const parts: string[] = [
-    opts.cleanForExport ? '<g>' : `<g data-pf-type="group" data-pf-id="${escapeXml(spec.id)}">`,
-  ];
   if (edges.some((e) => edgeCrossesRect(e, titleBox))) {
     parts.push(
       `<rect x="${fmt(titleBox.x)}" y="${fmt(titleBox.y)}" width="${fmt(titleBox.width)}" height="${titleBox.height}" rx="4" ry="4" fill="${pal.groupBg}"/>`
@@ -289,7 +425,6 @@ function renderGroupHeader(
     const bx = x + width - bw - 10;
     const by = y + 10;
     if (theme.category === 'paper') {
-      // Quiet academic typographic qualifier (no loud SaaS pill button)
       parts.push(
         `<text x="${fmt(x + width - 12)}" y="${fmt(baselineFor(by + bh / 2, 10.5))}" text-anchor="end" font-family="${escapeXml(
           theme.monoFontFamily
@@ -329,9 +464,12 @@ function renderCardRectChrome(
     headerBandH: number;
     seed: string;
     isNote: boolean;
+    role?: SemanticRole;
+    idPrefix?: string;
+    isSelected?: boolean;
   }
 ): string {
-  const { fill, stroke, sw, dashAttr, hasRichBody, headerBandH, seed, isNote } = opts;
+  const { fill, stroke, sw, dashAttr, hasRichBody, headerBandH, seed, isNote, role, idPrefix, isSelected } = opts;
 
   if (isNote) {
     if (cardStyle === 'sketch') {
@@ -442,9 +580,33 @@ function renderCardRectChrome(
 
     case 'soft-tint':
     default: {
-      return `<rect x="${fmt(x)}" y="${fmt(y)}" width="${fmt(w)}" height="${fmt(
-        h
-      )}" rx="${r}" ry="${r}" fill="${fill}" stroke="${stroke}" stroke-width="${sw}"${dashAttr}/>`;
+      const nodeChrome = theme.nodeChrome ?? 'stroked';
+      const isBorderless =
+        nodeChrome === 'borderless' &&
+        !isSelected &&
+        !dashAttr &&
+        role !== 'neutral' &&
+        fill.toUpperCase() !== theme.background.toUpperCase();
+      const baseStroke = isBorderless ? 'none' : stroke;
+      const baseSw = isBorderless ? 0 : sw;
+      const hatch =
+        nodeChrome === 'hatched' && role ? hatchKindForRole(role) : null;
+      const hatchLayer = hatch
+        ? `<rect x="${fmt(x)}" y="${fmt(y)}" width="${fmt(w)}" height="${fmt(
+            h
+          )}" rx="${r}" ry="${r}" fill="url(#${hatchPatternId(theme, hatch, idPrefix)})" stroke="none"/>`
+        : '';
+      return (
+        `<rect x="${fmt(x)}" y="${fmt(y)}" width="${fmt(w)}" height="${fmt(
+          h
+        )}" rx="${r}" ry="${r}" fill="${fill}" stroke="none"/>` +
+        hatchLayer +
+        (baseSw > 0
+          ? `<rect x="${fmt(x)}" y="${fmt(y)}" width="${fmt(w)}" height="${fmt(
+              h
+            )}" rx="${r}" ry="${r}" fill="none" stroke="${baseStroke}" stroke-width="${baseSw}"${dashAttr}/>`
+          : '')
+      );
     }
   }
 }
@@ -456,14 +618,15 @@ function renderNodeShape(
   cardStyle: CardStyle,
   isSelected: boolean,
   hasRichBody: boolean,
-  headerBandH: number
+  headerBandH: number,
+  idPrefix?: string
 ): { markup: string; contentCenterY: number } {
   const { spec, x, y, width, height } = node;
   const fill = spec.color ? escapeXml(spec.color) : pal.fill;
   const stroke = isSelected ? '#2563EB' : spec.stroke ? escapeXml(spec.stroke) : pal.stroke;
   const sw = isSelected ? Math.max(2.3, theme.nodeStrokeWidth + 0.8) : theme.nodeStrokeWidth;
   const dashAttr = spec.dashed ? ' stroke-dasharray="5,3"' : '';
-  const r = spec.shape === 'box' ? 2 : theme.borderRadius;
+  const r = spec.shape === 'box' ? (theme.borderRadius === 0 ? 0 : 2) : theme.borderRadius;
 
   const shadowMarkup =
     theme.shadowColor && spec.shape !== 'note' && cardStyle !== 'sketch'
@@ -526,17 +689,24 @@ function renderNodeShape(
         cardStyle === 'left-accent' || cardStyle === 'editorial' || cardStyle === 'glass'
           ? theme.surfaceFill
           : fill;
-      const backStroke =
-        cardStyle === 'left-accent' || cardStyle === 'editorial' ? theme.surfaceBorder : stroke;
+      const isBorderlessStack = theme.nodeChrome === 'borderless' && !isSelected && spec.role !== 'neutral';
+      const backStroke = isBorderlessStack
+        ? theme.background
+        : cardStyle === 'left-accent' || cardStyle === 'editorial'
+          ? theme.surfaceBorder
+          : stroke;
       const frontCard = renderCardRectChrome(x, y + dy * 2, fw, fh, r, cardStyle, theme, pal, {
         fill,
-        stroke,
-        sw,
+        stroke: isBorderlessStack ? theme.background : stroke,
+        sw: isBorderlessStack ? 1.4 : sw,
         dashAttr,
         hasRichBody,
         headerBandH,
         seed: `n:${spec.id}`,
         isNote: false,
+        role: isBorderlessStack ? 'neutral' : spec.role,
+        idPrefix,
+        isSelected,
       });
       const m =
         `<rect x="${fmt(x + dx * 2)}" y="${fmt(y)}" width="${fmt(fw)}" height="${fmt(
@@ -653,6 +823,9 @@ function renderNodeShape(
             headerBandH,
             seed: `n:${spec.id}`,
             isNote: false,
+            role: spec.role,
+            idPrefix,
+            isSelected,
           }),
         contentCenterY: y + height / 2,
       };
@@ -695,7 +868,8 @@ function renderNode(
     cardStyle,
     isSelected,
     hasRichBody,
-    headerBandH
+    headerBandH,
+    opts.idPrefix
   );
 
   let frontX = x;
@@ -922,7 +1096,8 @@ function renderInlineArrowhead(
   tip: { x: number; y: number },
   from: { x: number; y: number },
   color: string,
-  sw: number
+  sw: number,
+  arrowStyle: ThemeDefinition['arrowStyle'] = 'stealth'
 ): string {
   const dx = tip.x - from.x;
   const dy = tip.y - from.y;
@@ -932,19 +1107,32 @@ function renderInlineArrowhead(
   const uy = dy / len;
   const px = -uy;
   const py = ux;
-  // Matches TikZ Stealth marker viewBox 0..10 (M 0.6 1.8 L 9.2 5 L 0.6 8.2 L 2.8 5 z)
   const scale = 0.6 * Math.max(1.15, sw);
-  const back = 8.4 * scale;
-  const notch = 6.2 * scale;
-  const halfW = 3.2 * scale;
+  if (arrowStyle === 'chevron') {
+    const back = 6.2 * scale;
+    const halfW = 3.2 * scale;
+    const p1x = tip.x - ux * back + px * halfW;
+    const p1y = tip.y - uy * back + py * halfW;
+    const p2x = tip.x - ux * back - px * halfW;
+    const p2y = tip.y - uy * back - py * halfW;
+    return `<path d="M ${fmt(p1x)} ${fmt(p1y)} L ${fmt(tip.x)} ${fmt(tip.y)} L ${fmt(p2x)} ${fmt(p2y)}" fill="none" stroke="${color}" stroke-width="${fmt(
+      Math.max(1.1, sw)
+    )}" stroke-linecap="round" stroke-linejoin="round"/>`;
+  }
+  const back = (arrowStyle === 'latex' ? 8.8 : 8.4) * scale;
+  const halfW = (arrowStyle === 'latex' ? 2.9 : 3.2) * scale;
   const baseX = tip.x - ux * back;
   const baseY = tip.y - uy * back;
-  const notchX = tip.x - ux * notch;
-  const notchY = tip.y - uy * notch;
   const p1x = baseX + px * halfW;
   const p1y = baseY + py * halfW;
   const p2x = baseX - px * halfW;
   const p2y = baseY - py * halfW;
+  if (arrowStyle === 'latex') {
+    return `<polygon points="${fmt(tip.x)},${fmt(tip.y)} ${fmt(p1x)},${fmt(p1y)} ${fmt(p2x)},${fmt(p2y)}" fill="${color}"/>`;
+  }
+  const notch = 6.2 * scale;
+  const notchX = tip.x - ux * notch;
+  const notchY = tip.y - uy * notch;
   return `<polygon points="${fmt(tip.x)},${fmt(tip.y)} ${fmt(p1x)},${fmt(p1y)} ${fmt(notchX)},${fmt(notchY)} ${fmt(p2x)},${fmt(p2y)}" fill="${color}"/>`;
 }
 
@@ -994,7 +1182,7 @@ function renderEdge(
     pathD =
       cardStyle === 'sketch'
         ? buildSketchPolylinePath(points, `e:${edge.id}`)
-        : buildRoundedOrthogonalPath(points, theme.category === 'paper' ? 4 : 6);
+        : buildRoundedOrthogonalPath(points, theme.edgeBendRadius ?? (theme.category === 'paper' ? 4 : 6));
   }
 
   const useInlineArrows = Boolean(opts.inlineArrowheads);
@@ -1031,7 +1219,7 @@ function renderEdge(
         break;
       }
     }
-    parts.push(renderInlineArrowhead(endTip, endPrev, strokeColor, sw));
+    parts.push(renderInlineArrowhead(endTip, endPrev, strokeColor, sw, theme.arrowStyle));
 
     if (spec.arrow === 'both') {
       const startTip = points[0];
@@ -1042,7 +1230,7 @@ function renderEdge(
           break;
         }
       }
-      parts.push(renderInlineArrowhead(startTip, startNext, strokeColor, sw));
+      parts.push(renderInlineArrowhead(startTip, startNext, strokeColor, sw, theme.arrowStyle));
     }
   }
 
@@ -1154,9 +1342,13 @@ function renderDiagramBodyLayers(
   cardStyle: CardStyle,
   opts: RenderOptions
 ): { defsInner: string; body: string } {
-  const rawDefs = opts.inlineArrowheads
-    ? ''
-    : buildMarkerDefs(theme, layout.edges, opts.idPrefix, false);
+  const rawDefs = buildMarkerDefs(
+    theme,
+    opts.inlineArrowheads ? [] : layout.edges,
+    opts.idPrefix,
+    false,
+    layout.nodes.length > 0
+  );
   const defsInner = rawDefs.replace(/^<defs>|<\/defs>$/g, '');
   const plot = layout.plot ? renderPlotBodySvg(layout.plot, theme, opts.idPrefix) : '';
   const groups = layout.groups.map((g) => renderGroup(g, theme, cardStyle, opts)).join('');
@@ -1254,7 +1446,8 @@ export function renderDiagramToSvg(layout: DiagramLayout, opts: RenderOptions = 
     theme,
     opts.inlineArrowheads ? [] : layout.edges,
     opts.idPrefix,
-    true
+    true,
+    layout.nodes.length > 0
   );
   const header = layout.plot ? renderPlotFrameTextSvg(layout.plot, theme) : renderHeader(layout, theme);
   const { body } = renderDiagramBodyLayers(layout, theme, cardStyle, opts);
