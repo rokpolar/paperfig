@@ -224,6 +224,7 @@ const coordinate = z.union([finite, z.string()]);
 const emphasis = {
   role: SemanticRoleSchema.optional(),
   highlight: z.boolean().optional(),
+  color: ColorSchema.optional(),
 };
 const plotOptions = {
   width: finite.positive().optional(),
@@ -241,6 +242,9 @@ const plotOptions = {
   y2Label: z.string().optional(),
   y2Domain: pair.optional(),
   y2Unit: z.string().optional(),
+  better: z.enum(['higher', 'lower']).optional(),
+  entityColors: z.record(z.string(), ColorSchema).optional(),
+  entitySlots: z.record(z.string(), z.number().int().nonnegative()).optional(),
   grid: z.boolean().optional(),
   showValues: z.boolean().optional(),
   directLabels: z.boolean().optional(),
@@ -272,6 +276,7 @@ const plotOptions = {
 const pointSeries = z.array(z.object({
   name: z.string(),
   role: SemanticRoleSchema.optional(),
+  color: ColorSchema.optional(),
   style: EdgeStyleSchema.optional(),
   marker: z.enum(['circle', 'square', 'triangle', 'diamond', 'none']).optional(),
   connect: z.boolean().optional(),
@@ -469,6 +474,7 @@ export const PanelSpecSchema = z
     cardStyle: CardStyleSchema.optional(),
     padding: z.number().min(8).max(120).optional().default(18),
     spacing: SpacingSpecSchema,
+    entityColors: z.record(z.string(), ColorSchema).optional(),
     wireLegend: z.array(WireLegendItemSchema).optional(),
     tracks: z.array(DataTrackSpecSchema).optional(),
     groups: z.array(GroupSpecSchema).optional().default([]),
@@ -504,6 +510,7 @@ export const DiagramSpecSchema = z
     padding: z.number().min(8).max(120).optional().default(32),
     spacing: SpacingSpecSchema,
     widthMode: WidthModeSchema.optional().default('auto'),
+    entityColors: z.record(z.string(), ColorSchema).optional(),
     wireLegend: z.array(WireLegendItemSchema).optional(),
     tracks: z.array(DataTrackSpecSchema).optional(),
     panelLayout: PanelLayoutSpecSchema.optional(),

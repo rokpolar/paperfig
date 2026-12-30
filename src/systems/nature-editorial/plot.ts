@@ -1,5 +1,5 @@
 import type { DiagramLayout, DiagramSpec, PlotSpec, SemanticRole } from '../../core/schema';
-import { fmt, hasMathSyntax, measureRichLine, renderRichLineSvg } from '../../core/math';
+import { fmt, hasMathSyntax, measureRichLine, ownLookup, renderRichLineSvg, sanitizeSvgColor } from '../../core/math';
 import { AXIS_W, BASELINE_GREY, FONT, INK, MISSING_CELL, PLOT_PALETTE, RAMPS, ROLE_WIRE, SIZE, WHISKER_W } from './tokens';
 
 type CorePlot = NonNullable<DiagramLayout['plot']>;
@@ -397,7 +397,11 @@ export function computeNaturePlot(spec: DiagramSpec): DiagramLayout {
   const horizontal = isBar && p.orientation === 'horizontal';
   const names = p.kind === 'bar' ? p.bars.map((b) => b.label) : p.series.map((s) => s.name);
   const categories = p.kind === 'bar' ? p.bars.map((b) => b.label) : p.kind === 'grouped-bar' ? p.categories : [];
-  const colorFor = (i: number, role?: SemanticRole) => {
+  const colorFor = (i: number, name: string, explicitColor?: string, role?: SemanticRole) => {
+    const threaded = sanitizeSvgColor(explicitColor) ?? sanitizeSvgColor(ownLookup(p.entityColors, name));
+    if (threaded) return threaded;
+    const slot = ownLookup(p.entitySlots, name);
+    if (slot !== undefined) return PLOT_PALETTE[slot % PLOT_PALETTE.length];
     if (p.kind === 'line' || p.kind === 'scatter' || p.kind === 'grouped-bar') {
       // Multi-series Nature plots always cycle distinct Okabe-Ito / NPG colors so series never collide.
       return PLOT_PALETTE[i % PLOT_PALETTE.length];
@@ -406,8 +410,14 @@ export function computeNaturePlot(spec: DiagramSpec): DiagramLayout {
   };
   const anyHighlight = p.kind === 'bar' && p.bars.some((b) => b.highlight);
   const seriesColors = p.kind === 'bar'
-    ? p.bars.map((b, i) => (b.role && b.role !== 'neutral' ? ROLE_WIRE[b.role] : (anyHighlight ? b.highlight : i === 0) ? PLOT_PALETTE[0] : BASELINE_GREY))
-    : p.series.map((s, i) => colorFor(i, s.role));
+    ? p.bars.map((b, i) => {
+        const threaded = sanitizeSvgColor(b.color) ?? sanitizeSvgColor(ownLookup(p.entityColors, b.label));
+        if (threaded) return threaded;
+        const slot = ownLookup(p.entitySlots, b.label);
+        if (slot !== undefined) return PLOT_PALETTE[slot % PLOT_PALETTE.length];
+        return b.role && b.role !== 'neutral' ? ROLE_WIRE[b.role] : (anyHighlight ? b.highlight : i === 0) ? PLOT_PALETTE[0] : BASELINE_GREY;
+      })
+    : p.series.map((s, i) => colorFor(i, s.name, s.color, s.role));
 
   const log = p.yScale === 'log';
   // Non-positive replicates cannot be drawn on a log axis; the enforcer reports them.
@@ -484,7 +494,7 @@ export function computeNaturePlot(spec: DiagramSpec): DiagramLayout {
   const xTickLines = horizontal ? [] : (categories.length ? categories : xCats).map((c) => wrapToWidth(c, slot - 6, SIZE.tick));
   const tickRows = Math.max(1, ...xTickLines.map((l) => l.length));
   const bottom = pad + 8 + tickRows * 13 + (bottomTitle ? 19 : 0);
-  let top = pad + legendH + 6;
+  let top = pad + legendH + 6 + (p.better ? 13 : 0);
   const areaH = Math.max(100, H - top - bottom, direct ? (names.length - 1) * DIRECT_GAP + 12 : 0);
   const x0 = left, x1 = left + areaW;
 
@@ -553,10 +563,24 @@ export function computeNaturePlot(spec: DiagramSpec): DiagramLayout {
     let r;
     if (horizontal) {
       const a = vx(p.yScale === 'log' ? val.domain[0] : base), c = vx(b.value);
-      r = { x: Math.min(a, c), y: y0 + b.pos - b.thick / 2, width: Math.abs(c - a), height: b.thick };
+      const rawW = Math.abs(c - a);
+      const zeroStub = rawW < 1.8 && Math.abs(b.value) < 1e-12;
+      r = {
+        x: zeroStub ? (val.domain[1] <= 0 ? a - 2 : a) : Math.min(a, c),
+        y: y0 + b.pos - b.thick / 2,
+        width: zeroStub ? 2 : rawW,
+        height: b.thick,
+      };
     } else {
       const a = v ? y1 : vy(base), c = vy(b.value);
-      r = { x: x0 + b.pos - b.thick / 2, y: Math.min(a, c), width: b.thick, height: Math.abs(c - a) };
+      const rawH = Math.abs(c - a);
+      const zeroStub = rawH < 1.8 && Math.abs(b.value) < 1e-12;
+      r = {
+        x: x0 + b.pos - b.thick / 2,
+        y: zeroStub ? (val.domain[1] <= 0 ? a : a - 2) : Math.min(a, c),
+        width: b.thick,
+        height: zeroStub ? 2 : rawH,
+      };
     }
     marks.push(`<rect x="${fmt(r.x)}" y="${fmt(r.y)}" width="${fmt(r.width)}" height="${fmt(r.height)}" fill="${b.color}" fill-opacity="1" stroke="none"/>`);
     coreBars.push({ ...r, index: b.series, highlight: b.highlight, reverse: b.value < 0 });
@@ -691,6 +715,22 @@ export function computeNaturePlot(spec: DiagramSpec): DiagramLayout {
   for (const a of p.annotations ?? []) {
     const ax = isBar ? x0 + band * (categories.indexOf(String(a.x)) + 0.5) : px(a.x);
     labels.push(textLabel('annotation', a.text, ax + (a.dx ?? 0), vy(a.y) + (a.dy ?? -10), SIZE.detail));
+  }
+
+  // Upright direction-of-goodness cue (figure-style §3.6; vector arrow for PDF Helvetica safety)
+  if (p.better) {
+    const cueText = p.better === 'higher' ? 'higher is better' : 'lower is better';
+    const cueSize = 7.8;
+    const cueW = measureRichLine(cueText, cueSize).width;
+    const sigTop = !horizontal && placed.length ? Math.min(...placed.map((q) => y1 - q.h - 18)) : y0 - 7;
+    const cueY = Math.max(pad + legendH + 4, Math.min(y0 - 7, sigTop));
+    const ax = Math.max(x0 + 4, x1 - cueW - 8);
+    const cueInk = '#555555';
+    const arrow = p.better === 'higher'
+      ? `<path d="M${fmt(ax)} ${fmt(cueY + 2.8)}V${fmt(cueY - 2.6)}M${fmt(ax - 2)} ${fmt(cueY - 0.5)}L${fmt(ax)} ${fmt(cueY - 2.8)}L${fmt(ax + 2)} ${fmt(cueY - 0.5)}" fill="none" stroke="${cueInk}" stroke-width="0.8" stroke-linecap="round" stroke-linejoin="round"/>`
+      : `<path d="M${fmt(ax)} ${fmt(cueY - 2.8)}V${fmt(cueY + 2.6)}M${fmt(ax - 2)} ${fmt(cueY + 0.5)}L${fmt(ax)} ${fmt(cueY + 2.8)}L${fmt(ax + 2)} ${fmt(cueY + 0.5)}" fill="none" stroke="${cueInk}" stroke-width="0.8" stroke-linecap="round" stroke-linejoin="round"/>`;
+    marks.push(arrow);
+    labels.push({ ...textLabel('baseline', cueText, ax + 5 + cueW / 2, cueY, cueSize), fill: cueInk, align: 'start' });
   }
 
   // Open L axes, outward ticks

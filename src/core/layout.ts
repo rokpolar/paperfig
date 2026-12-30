@@ -13,7 +13,7 @@ import {
   PositionedNode,
 } from './schema';
 import { isTensorShape, measureNodeContent } from './content';
-import { measureRichLine } from './math';
+import { measureRichLine, ownLookup, sanitizeSvgColor } from './math';
 
 const elk = new ELK();
 
@@ -215,11 +215,38 @@ function findFeedbackEdgeIndices(spec: DiagramSpec): Set<number> {
   return feedback;
 }
 
+function applyStandaloneEntityColors(inputSpec: DiagramSpec): DiagramSpec {
+  if (!inputSpec.entityColors) return inputSpec;
+  const cleanMap: Record<string, string> = Object.create(null);
+  let count = 0;
+  for (const [k, v] of Object.entries(inputSpec.entityColors)) {
+    const clean = sanitizeSvgColor(v);
+    if (clean) {
+      cleanMap[k] = clean;
+      count++;
+    }
+  }
+  if (count === 0) return inputSpec;
+  const nodes = inputSpec.nodes.map((n) => {
+    if (n.color) return n;
+    const mapped = ownLookup(cleanMap, n.label) ?? ownLookup(cleanMap, n.id);
+    return mapped ? { ...n, color: mapped } : n;
+  });
+  const plot = inputSpec.plot
+    ? {
+        ...inputSpec.plot,
+        entityColors: Object.assign(Object.create(null), cleanMap, inputSpec.plot.entityColors ?? {}),
+      }
+    : undefined;
+  return { ...inputSpec, entityColors: cleanMap, nodes, ...(plot ? { plot } : {}) };
+}
+
 export async function layoutDiagram(inputSpec: DiagramSpec): Promise<DiagramLayout> {
   if (inputSpec.panels?.length) return layoutPanels(inputSpec, layoutDiagram);
-  if (inputSpec.system) return getDesignSystem(inputSpec.system).layout(inputSpec);
-  if (inputSpec.plot) return layoutPlot(inputSpec);
-  const spec: DiagramSpec = { ...inputSpec, groups: breakGroupCycles(inputSpec.groups) };
+  const resolvedSpec = applyStandaloneEntityColors(inputSpec);
+  if (resolvedSpec.system) return getDesignSystem(resolvedSpec.system).layout(resolvedSpec);
+  if (resolvedSpec.plot) return layoutPlot(resolvedSpec);
+  const spec: DiagramSpec = { ...resolvedSpec, groups: breakGroupCycles(resolvedSpec.groups) };
   // Crisp, compact base spacing; ELK widens individual edges via elkEdge.labels without creating 180px voids
   const nodeSpacing = Math.max(spec.spacing?.node ?? 24, 20);
   const layerSpacing = Math.max(spec.spacing?.layer ?? 38, 32);

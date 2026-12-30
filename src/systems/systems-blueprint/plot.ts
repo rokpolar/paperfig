@@ -1,4 +1,4 @@
-import { escapeXml, fmt, measureRichLine, renderRichLineSvg } from '../../core/math';
+import { escapeXml, fmt, measureRichLine, ownLookup, renderRichLineSvg, sanitizeSvgColor } from '../../core/math';
 import type {
   DiagramLayout,
   DiagramSpec,
@@ -231,6 +231,7 @@ export interface SystemsPlotData {
   legendBox?: Rect;
   legendEntries: SysPlotLegendEntry[];
   significance: SysPlotSignificance[];
+  betterCue?: { dir: 'higher' | 'lower'; text: string; arrowX: number; textX: number; y: number };
   inset?: SysPlotInset;
   timeline?: SysTimelineData;
   heatmap?: SysHeatmapData;
@@ -419,9 +420,12 @@ function normalizePlotSeries(
   if (p.kind === 'bar') {
     const categories = p.bars.map((b) => b.label);
     const series: SysPlotSeries[] = p.bars.map((b, i) => {
-      const token = SYS_PLOT_SERIES[i % SYS_PLOT_SERIES.length];
-      const role = b.role ?? PLOT_ROLES[i % PLOT_ROLES.length];
-      const fill = b.role ? SYS_PLOT_ROLE_COLOR[b.role] : token.fill;
+      const slot = ownLookup(p.entitySlots, b.label);
+      const tokenIdx = slot !== undefined ? slot : i;
+      const token = SYS_PLOT_SERIES[tokenIdx % SYS_PLOT_SERIES.length];
+      const role = b.role ?? PLOT_ROLES[tokenIdx % PLOT_ROLES.length];
+      const threaded = sanitizeSvgColor(b.color) ?? sanitizeSvgColor(ownLookup(p.entityColors, b.label));
+      const fill = threaded ?? (slot !== undefined ? token.fill : b.role ? SYS_PLOT_ROLE_COLOR[b.role] : token.fill);
       return {
         index: i,
         name: b.label,
@@ -443,9 +447,12 @@ function normalizePlotSeries(
 
   if (p.kind === 'grouped-bar') {
     const series: SysPlotSeries[] = p.series.map((s, i) => {
-      const token = SYS_PLOT_SERIES[i % SYS_PLOT_SERIES.length];
-      const role = s.role ?? PLOT_ROLES[i % PLOT_ROLES.length];
-      const fill = s.role ? SYS_PLOT_ROLE_COLOR[s.role] : token.fill;
+      const slot = ownLookup(p.entitySlots, s.name);
+      const tokenIdx = slot !== undefined ? slot : i;
+      const token = SYS_PLOT_SERIES[tokenIdx % SYS_PLOT_SERIES.length];
+      const role = s.role ?? PLOT_ROLES[tokenIdx % PLOT_ROLES.length];
+      const threaded = sanitizeSvgColor(s.color) ?? sanitizeSvgColor(ownLookup(p.entityColors, s.name));
+      const fill = threaded ?? (slot !== undefined ? token.fill : s.role ? SYS_PLOT_ROLE_COLOR[s.role] : token.fill);
       return {
         index: i,
         name: s.name,
@@ -478,10 +485,13 @@ function normalizePlotSeries(
   }
 
   const series: SysPlotSeries[] = p.series.map((s, i) => {
-    const token = SYS_PLOT_SERIES[i % SYS_PLOT_SERIES.length];
-    const role = s.role ?? PLOT_ROLES[i % PLOT_ROLES.length];
-    const stroke = s.role ? SYS_PLOT_ROLE_COLOR[s.role] : token.stroke;
-    const fill = s.role ? SYS_PLOT_ROLE_COLOR[s.role] : token.fill;
+    const slot = ownLookup(p.entitySlots, s.name);
+    const tokenIdx = slot !== undefined ? slot : i;
+    const token = SYS_PLOT_SERIES[tokenIdx % SYS_PLOT_SERIES.length];
+    const role = s.role ?? PLOT_ROLES[tokenIdx % PLOT_ROLES.length];
+    const threaded = sanitizeSvgColor(s.color) ?? sanitizeSvgColor(ownLookup(p.entityColors, s.name));
+    const stroke = threaded ?? (slot !== undefined ? token.stroke : s.role ? SYS_PLOT_ROLE_COLOR[s.role] : token.stroke);
+    const fill = threaded ?? (slot !== undefined ? token.fill : s.role ? SYS_PLOT_ROLE_COLOR[s.role] : token.fill);
     return {
       index: i,
       name: s.name,
@@ -639,7 +649,8 @@ export function layoutSystemsPlot(spec: DiagramSpec): DiagramLayout {
 
   const leftMargin = pad + maxYTickW + (p.yLabel ? 26 : 12);
   const rightMargin = pad + rightAxisSpace + rightLegendW + (horizontal && p.showValues ? 42 : 16);
-  const topMargin = pad + headerHeight + topLegendH + sigHeight + (p.showValues && !horizontal ? 14 : 6);
+  const betterH = p.better ? 14 : 0;
+  const topMargin = pad + headerHeight + topLegendH + sigHeight + betterH + (p.showValues && !horizontal ? 14 : 6);
   const bottomMargin =
     pad +
     (categoricalX && !horizontal ? 24 : 20) +
@@ -1033,16 +1044,31 @@ export function layoutSystemsPlot(spec: DiagramSpec): DiagramLayout {
 
         let barRect: Rect;
         let reverse = false;
+        const isZeroVal = Math.abs(pt.y) < 1e-12;
         if (horizontal) {
-          const x0 = Math.min(zeroPos, valPos);
-          const w = Math.max(1.5, Math.abs(valPos - zeroPos));
-          reverse = valPos < zeroPos;
-          barRect = { x: x0, y: baseOffset, width: w, height: barThick };
+          const rawW = Math.abs(valPos - zeroPos);
+          reverse = pt.y < 0;
+          if (isZeroVal) {
+            const w = 1.8;
+            const x0 = valScale.max <= 0 ? zeroPos - w : zeroPos;
+            barRect = { x: x0, y: baseOffset, width: w, height: barThick };
+          } else {
+            const w = Math.max(1.5, rawW);
+            const x0 = reverse ? zeroPos - w : zeroPos;
+            barRect = { x: x0, y: baseOffset, width: w, height: barThick };
+          }
         } else {
-          const y0 = Math.min(zeroPos, valPos);
-          const h = Math.max(1.5, Math.abs(zeroPos - valPos));
-          reverse = valPos > zeroPos;
-          barRect = { x: baseOffset, y: y0, width: barThick, height: h };
+          const rawH = Math.abs(zeroPos - valPos);
+          reverse = pt.y < 0;
+          if (isZeroVal) {
+            const h = 1.8;
+            const y0 = valScale.max <= 0 ? zeroPos : zeroPos - h;
+            barRect = { x: baseOffset, y: y0, width: barThick, height: h };
+          } else {
+            const h = Math.max(1.5, rawH);
+            const y0 = reverse ? zeroPos : zeroPos - h;
+            barRect = { x: baseOffset, y: y0, width: barThick, height: h };
+          }
         }
 
         bars.push({
@@ -1193,6 +1219,21 @@ export function layoutSystemsPlot(spec: DiagramSpec): DiagramLayout {
       width
     );
 
+    const barBetterCue: SystemsPlotData['betterCue'] = p.better
+      ? (() => {
+          const cueText = p.better === 'higher' ? 'higher is better' : 'lower is better';
+          const cueW = measureRichLine(cueText, 8.2, false, 'sans').width;
+          const arrowX = Math.max(L + 4, R - cueW - 8);
+          return {
+            dir: p.better,
+            text: cueText,
+            arrowX,
+            textX: arrowX + 5,
+            y: Math.max(pad + headerHeight + topLegendH + 6, T - 8 - sigHeight),
+          };
+        })()
+      : undefined;
+
     const sysPlot: SystemsPlotData = {
       area,
       horizontal,
@@ -1214,6 +1255,7 @@ export function layoutSystemsPlot(spec: DiagramSpec): DiagramLayout {
       legendBox,
       legendEntries,
       significance: sigItems,
+      betterCue: barBetterCue,
     };
 
     return finalizePlotLayout(spec, width, height, headerHeight, sysPlot);
@@ -1551,6 +1593,20 @@ export function layoutSystemsPlot(spec: DiagramSpec): DiagramLayout {
     rightAxisSpace
   );
 
+  let betterCue: SystemsPlotData['betterCue'];
+  if (p.better) {
+    const cueText = p.better === 'higher' ? 'higher is better' : 'lower is better';
+    const cueW = measureRichLine(cueText, 8.2, false, 'sans').width;
+    const arrowX = Math.max(L + 4, R - cueW - 8);
+    betterCue = {
+      dir: p.better,
+      text: cueText,
+      arrowX,
+      textX: arrowX + 5,
+      y: Math.max(pad + headerHeight + topLegendH + 6, T - 8 - sigHeight),
+    };
+  }
+
   const sysPlot: SystemsPlotData = {
     area,
     horizontal,
@@ -1563,6 +1619,7 @@ export function layoutSystemsPlot(spec: DiagramSpec): DiagramLayout {
     gridPath: gridSegs.join(' '),
     axesPath,
     ticksPath: tickSegs.join(' '),
+    betterCue,
     traces,
     bars,
     symbols,
@@ -2236,8 +2293,13 @@ function layoutHeatmapPlot(
       if (v !== null && Number.isFinite(v)) flatVals.push(v);
     }
   }
-  const lo = p.valueDomain ? p.valueDomain[0] : flatVals.length > 0 ? Math.min(...flatVals) : 0;
-  const hi = p.valueDomain ? p.valueDomain[1] : flatVals.length > 0 ? Math.max(...flatVals) : 1;
+  let lo = p.valueDomain ? p.valueDomain[0] : flatVals.length > 0 ? Math.min(...flatVals) : 0;
+  let hi = p.valueDomain ? p.valueDomain[1] : flatVals.length > 0 ? Math.max(...flatVals) : 1;
+  if (!p.valueDomain && p.palette === 'diverging') {
+    const mag = Math.max(Math.abs(lo), Math.abs(hi)) || 1;
+    lo = -mag;
+    hi = mag;
+  }
   const span = Math.max(1e-9, hi - lo);
 
   if (spec.title && titleMetric) {
@@ -2951,6 +3013,27 @@ export function renderSystemsPlotBody(
         })
       );
     }
+  }
+
+  // Upright direction-of-goodness cue (pure vector arrow + IEEE sans)
+  if (sysPlot.betterCue) {
+    const c = sysPlot.betterCue;
+    const arrowPath =
+      c.dir === 'higher'
+        ? `M${fmt(c.arrowX)} ${fmt(c.y + 3)} V${fmt(c.y - 2.8)} M${fmt(c.arrowX - 2.1)} ${fmt(c.y - 0.5)} L${fmt(c.arrowX)} ${fmt(c.y - 3)} L${fmt(c.arrowX + 2.1)} ${fmt(c.y - 0.5)}`
+        : `M${fmt(c.arrowX)} ${fmt(c.y - 3)} V${fmt(c.y + 2.8)} M${fmt(c.arrowX - 2.1)} ${fmt(c.y + 0.5)} L${fmt(c.arrowX)} ${fmt(c.y + 3)} L${fmt(c.arrowX + 2.1)} ${fmt(c.y + 0.5)}`;
+    bodyParts.push(
+      `<path d="${arrowPath}" fill="none" stroke="${SYS_INK_MUTED}" stroke-width="0.9" stroke-linecap="round" stroke-linejoin="round"/>`
+    );
+    bodyParts.push(
+      renderRichLineSvg(c.text, c.textX, c.y, {
+        fontSize: 8.2,
+        fontFamily: SYS_SANS_FONT,
+        fontWeight: 500,
+        fill: SYS_INK_MUTED,
+        align: 'left',
+      })
+    );
   }
 
   // Labels (ticks, axis titles, value labels, annotations, title/subtitle)

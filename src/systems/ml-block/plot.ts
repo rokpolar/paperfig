@@ -1,5 +1,5 @@
 /** Seaborn / Matplotlib style plot engine: darkgrid by default, despined white when grid is false. */
-import { fmt, measureRichLine, renderRichLineSvg } from '../../core/math';
+import { fmt, measureRichLine, ownLookup, renderRichLineSvg, sanitizeSvgColor } from '../../core/math';
 import type { PlotSpec, SemanticRole } from '../../core/schema';
 import { FONT, PLOT_PALETTE, TEXT, safeColor } from './tokens';
 
@@ -154,9 +154,8 @@ function layoutHeatmap(p: HeatmapSpec): PlotResult {
   const shown = (r: number, c: number) => p.triangle === 'full' || (p.triangle === 'lower' ? c <= r : c >= r);
   const label = (r: number, c: number) => p.cellLabels?.[r]?.[c] ?? (p.showValues && p.values[r][c] !== null ? fmtV(p.values[r][c]!) : '');
   const finite = p.values.flat().filter((v): v is number => v !== null);
-  const peak = Math.max(1e-9, ...finite.map(Math.abs));
-  const signed = p.palette === 'diverging' && finite.some((v) => v < 0);
-  let [lo, hi] = p.valueDomain ?? (signed ? [-peak, peak] : finite.length ? [Math.min(...finite), Math.max(...finite)] : [0, 1]);
+  const peak = finite.length ? Math.max(...finite.map(Math.abs)) || 1 : 1;
+  let [lo, hi] = p.valueDomain ?? (p.palette === 'diverging' ? [-peak, peak] : finite.length ? [Math.min(...finite), Math.max(...finite)] : [0, 1]);
   if (hi <= lo) [lo, hi] = [lo - 0.5, lo + 0.5];
 
   const labelW = Math.max(0, ...p.values.flatMap((row, r) => row.map((_, c) => (label(r, c) ? width(label(r, c), 10) : 0))));
@@ -217,7 +216,16 @@ export function layoutPlot(p: PlotSpec): PlotResult {
 
   const series = p.kind === 'bar'
     ? [{ name: '', color: PLOT_PALETTE[0] }]
-    : p.series.map((s, i) => ({ name: s.name, color: (s.role && roleColor[s.role]) ?? PLOT_PALETTE[i % PLOT_PALETTE.length] }));
+    : p.series.map((s, i) => {
+        const slot = ownLookup(p.entitySlots, s.name);
+        const color =
+          sanitizeSvgColor(s.color) ??
+          sanitizeSvgColor(ownLookup(p.entityColors, s.name)) ??
+          (slot !== undefined ? PLOT_PALETTE[slot % PLOT_PALETTE.length] : undefined) ??
+          (s.role && roleColor[s.role]) ??
+          PLOT_PALETTE[i % PLOT_PALETTE.length];
+        return { name: s.name, color };
+      });
 
   let categories: string[] | null = null;
   if (p.kind === 'bar') categories = p.bars.map((b) => b.label);
@@ -252,7 +260,8 @@ export function layoutPlot(p: PlotSpec): PlotResult {
     legendRows[legendRows.length - 1].push(i);
     used += w;
   });
-  const top = 14 + (legend && p.legend === 'top' ? legendRows.length * 17 + 4 : 0) + (p.significance?.length ?? 0) * 18;
+  const betterH = p.better ? 14 : 0;
+  const top = 14 + (legend && p.legend === 'top' ? legendRows.length * 17 + 4 : 0) + (p.significance?.length ?? 0) * 18 + betterH;
   const right = 16 + (legend && p.legend === 'right' ? legendColW + 8 : 0);
   const wrapCats = !horizontal && categories && catW > areaW / categories.length - 4;
   const bottom = 26 + (wrapCats ? 14 : 0) + ((horizontal ? p.yLabel : p.xLabel) ? 20 : 0);
@@ -324,10 +333,22 @@ export function layoutPlot(p: PlotSpec): PlotResult {
         const bar = p.kind === 'bar' ? p.bars[ci] : undefined;
         const v = bar ? bar.value : (p as Extract<PlotSpec, { kind: 'grouped-bar' }>).series[si].values[ci];
         const err = bar ? bar.error : (p as Extract<PlotSpec, { kind: 'grouped-bar' }>).series[si].errors?.[ci];
-        const color = bar ? (bar.role && roleColor[bar.role]) ?? (bar.highlight ? PLOT_PALETTE[1] : s.color) : s.color;
+        const barSlot = bar ? ownLookup(p.entitySlots, bar.label) : undefined;
+        const color = bar
+          ? sanitizeSvgColor(bar.color) ??
+            sanitizeSvgColor(ownLookup(p.entityColors, bar.label)) ??
+            (barSlot !== undefined ? PLOT_PALETTE[barSlot % PLOT_PALETTE.length] : undefined) ??
+            (bar.role && roleColor[bar.role]) ??
+            (bar.highlight ? PLOT_PALETTE[1] : s.color)
+          : s.color;
         const at = catCenter(ci) - groupW / 2 + si * barW;
         const end = val.map(Math.max(val.min, Math.min(val.max, v)));
-        const [lo, size] = [Math.min(base, end), Math.abs(end - base)];
+        const rawSize = Math.abs(end - base);
+        const isZero = Math.abs(v) < 1e-12;
+        const size = isZero && rawSize < 1.8 ? 2 : rawSize;
+        const lo = isZero && rawSize < 1.8
+          ? (horizontal ? (val.max <= 0 ? base - size : base) : (val.max <= 0 ? base : base - size))
+          : Math.min(base, end);
         out.push(horizontal
           ? `<rect x="${fmt(lo)}" y="${fmt(at)}" width="${fmt(size)}" height="${fmt(barW)}" fill="${color}" stroke="#FFFFFF" stroke-width="0.6"/>`
           : `<rect x="${fmt(at)}" y="${fmt(lo)}" width="${fmt(barW)}" height="${fmt(size)}" fill="${color}" stroke="#FFFFFF" stroke-width="0.6"/>`);
@@ -432,6 +453,17 @@ export function layoutPlot(p: PlotSpec): PlotResult {
   const yTitle = horizontal ? p.xLabel : p.yLabel;
   if (xTitle) out.push(text(xTitle, x0 + areaW / 2, H - 11, 12));
   if (yTitle) out.push(`<g transform="translate(${fmt(12)}, ${fmt(y0 + areaH / 2)}) rotate(-90)">${text(yTitle, 0, 0, 12)}</g>`);
+  if (p.better) {
+    const cueText = p.better === 'higher' ? 'higher is better' : 'lower is better';
+    const cueW = width(cueText, 9);
+    const sigStackH = !horizontal && p.significance?.length ? p.significance.length * 18 : 0;
+    const cueY = Math.max(8, y0 - 7 - sigStackH);
+    const ax = Math.max(x0 + 4, x0 + areaW - cueW - 9);
+    const arrow = p.better === 'higher'
+      ? `<path d="M ${fmt(ax)} ${fmt(cueY + 3.2)} V ${fmt(cueY - 3)} M ${fmt(ax - 2.3)} ${fmt(cueY - 0.6)} L ${fmt(ax)} ${fmt(cueY - 3.2)} L ${fmt(ax + 2.3)} ${fmt(cueY - 0.6)}" fill="none" stroke="#555555" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>`
+      : `<path d="M ${fmt(ax)} ${fmt(cueY - 3.2)} V ${fmt(cueY + 3)} M ${fmt(ax - 2.3)} ${fmt(cueY + 0.6)} L ${fmt(ax)} ${fmt(cueY + 3.2)} L ${fmt(ax + 2.3)} ${fmt(cueY + 0.6)}" fill="none" stroke="#555555" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>`;
+    out.push(arrow + text(cueText, ax + 5, cueY, 9, 'left', 400, '#555555'));
+  }
 
   return { width: Math.ceil(W), height: Math.ceil(H), body: out.join('\n') };
 }

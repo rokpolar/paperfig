@@ -23,6 +23,7 @@ import {
 } from '../export/svg';
 import { exportVectorPdf } from '../export/pdf';
 import { scoreDiagramYaml } from '../core/scorer';
+import { auditVisualizationCorrectness } from '../core/correctness';
 
 function printHelp() {
   console.log(`PaperFig CLI v${version} — Declarative Paper & README Architecture Diagrams
@@ -130,7 +131,12 @@ async function handleCheck(inputPath: string, asJson: boolean, systemOverride?: 
   ]);
   const collisions = auditLayoutCollisions(layout);
   const styleViolations = layout.styleAudit?.violations ?? [];
-  const ok = parsed.warnings.length === 0 && collisions.totalIssues === 0 && styleViolations.length === 0;
+  const correctnessAudit = auditVisualizationCorrectness(effectiveSpec);
+  const ok =
+    parsed.warnings.length === 0 &&
+    collisions.totalIssues === 0 &&
+    styleViolations.length === 0 &&
+    correctnessAudit.violations.length === 0;
 
   const report = {
     ok,
@@ -149,6 +155,7 @@ async function handleCheck(inputPath: string, asJson: boolean, systemOverride?: 
     },
     warnings: parsed.warnings,
     ...(layout.styleAudit ? { styleAudit: layout.styleAudit } : {}),
+    correctnessAudit,
     collisions,
   };
 
@@ -164,6 +171,8 @@ async function handleCheck(inputPath: string, asJson: boolean, systemOverride?: 
     );
     for (const w of parsed.warnings) console.log(`  [warn] ${w}`);
     for (const v of styleViolations) console.log(`  [style-violation] ${v}`);
+    for (const v of correctnessAudit.violations) console.log(`  [correctness-violation] ${v}`);
+    for (const s of correctnessAudit.suggestions) console.log(`  [correctness-tip] ${s}`);
     for (const n of layout.styleAudit?.normalizations ?? []) console.log(`  [normalized] ${n}`);
     for (const x of collisions.groupOverlaps) console.log(`  [group-overlap] ${x}`);
     for (const x of collisions.nodeOverlaps) console.log(`  [node-overlap] ${x}`);

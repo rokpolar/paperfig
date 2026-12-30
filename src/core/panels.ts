@@ -6,7 +6,7 @@ import {
   PanelLabelStyle,
   PanelSpec,
 } from './schema';
-import { escapeXml, fmt, measureRichLine, renderRichLineSvg } from './math';
+import { escapeXml, fmt, measureRichLine, ownLookup, renderRichLineSvg, sanitizeSvgColor } from './math';
 import { getTheme, ThemeDefinition } from './themes';
 import { getDesignSystem } from '../systems';
 import type { DesignSystemId, StyleAuditReport, SystemPanelDefaults } from '../systems/types';
@@ -59,7 +59,62 @@ export function formatPanelBadge(index: number, style: PanelLabelStyle, explicit
   }
 }
 
-export function buildSubPanelSpec(root: DiagramSpec, panel: PanelSpec): DiagramSpec {
+function sanitizeColorMap(
+  raw: Record<string, string> | undefined
+): Record<string, string> | undefined {
+  if (!raw) return undefined;
+  const out: Record<string, string> = Object.create(null);
+  let count = 0;
+  for (const [k, v] of Object.entries(raw)) {
+    const clean = sanitizeSvgColor(v);
+    if (clean) {
+      out[k] = clean;
+      count++;
+    }
+  }
+  return count > 0 ? out : undefined;
+}
+
+export function buildSubPanelSpec(
+  root: DiagramSpec,
+  panel: PanelSpec,
+  panelEntitySlots?: Record<string, number>
+): DiagramSpec {
+  const mergedEntityColors = sanitizeColorMap(
+    root.entityColors || panel.entityColors
+      ? { ...(root.entityColors ?? {}), ...(panel.entityColors ?? {}) }
+      : undefined
+  );
+
+  const threadedNodes =
+    mergedEntityColors && panel.nodes?.length
+      ? panel.nodes.map((n) => {
+          if (n.color) return n;
+          const mapped = ownLookup(mergedEntityColors, n.label) ?? ownLookup(mergedEntityColors, n.id);
+          return mapped ? { ...n, color: mapped } : n;
+        })
+      : panel.nodes ?? [];
+
+  let threadedPlot = panel.plot;
+  if (threadedPlot) {
+    const plotEntityColors = sanitizeColorMap(
+      mergedEntityColors || threadedPlot.entityColors
+        ? { ...(mergedEntityColors ?? {}), ...(threadedPlot.entityColors ?? {}) }
+        : undefined
+    );
+    const plotEntitySlots =
+      panelEntitySlots || threadedPlot.entitySlots
+        ? Object.assign(Object.create(null), panelEntitySlots ?? {}, threadedPlot.entitySlots ?? {})
+        : undefined;
+    if (plotEntityColors || plotEntitySlots) {
+      threadedPlot = {
+        ...threadedPlot,
+        ...(plotEntityColors ? { entityColors: plotEntityColors } : {}),
+        ...(plotEntitySlots ? { entitySlots: plotEntitySlots } : {}),
+      };
+    }
+  }
+
   return {
     system: panel.system ?? root.system,
     theme: root.theme,
@@ -68,13 +123,93 @@ export function buildSubPanelSpec(root: DiagramSpec, panel: PanelSpec): DiagramS
     padding: panel.padding ?? 18,
     spacing: panel.spacing ?? root.spacing,
     widthMode: 'auto',
+    entityColors: mergedEntityColors,
     wireLegend: panel.wireLegend,
     tracks: panel.tracks,
     groups: panel.groups ?? [],
-    nodes: panel.nodes ?? [],
+    nodes: threadedNodes,
     edges: panel.edges ?? [],
-    plot: panel.plot,
+    plot: threadedPlot,
   };
+}
+
+/**
+ * Multi-panel global Color Threading (`figure-style` §4.1):
+ * Entities appearing across >=2 plot panels receive canonical shared slots (0..S-1).
+ * Within any panel that contains at least one shared entity, unshared local entities are
+ * assigned distinct non-colliding slots starting after the reserved shared slots so local
+ * entities never collide on slot 0 with a shared entity.
+ */
+function computePanelEntitySlots(panels: PanelSpec[]): Array<Record<string, number> | undefined> {
+  const panelCounts = new Map<string, number>();
+  const firstOrder: string[] = [];
+  const namesByPanel: string[][] = panels.map((p) => {
+    if (!p.plot) return [];
+    const seen = new Set<string>();
+    const list: string[] = [];
+    const add = (name: string) => {
+      if (seen.has(name)) return;
+      seen.add(name);
+      list.push(name);
+    };
+    if (p.plot.kind === 'bar') {
+      for (const b of p.plot.bars) add(b.label);
+    } else if (
+      p.plot.kind === 'grouped-bar' ||
+      p.plot.kind === 'line' ||
+      p.plot.kind === 'scatter'
+    ) {
+      for (const s of p.plot.series) add(s.name);
+    }
+    for (const name of list) {
+      if (!panelCounts.has(name)) firstOrder.push(name);
+      panelCounts.set(name, (panelCounts.get(name) ?? 0) + 1);
+    }
+    return list;
+  });
+
+  const shared = firstOrder.filter((n) => (panelCounts.get(n) ?? 0) >= 2);
+  if (shared.length === 0) return panels.map(() => undefined);
+
+  const sharedSlotMap = new Map<string, number>();
+  shared.forEach((name, idx) => sharedSlotMap.set(name, idx));
+
+  return panels.map((p, idx) => {
+    const names = namesByPanel[idx];
+    if (names.length === 0) return undefined;
+    const hasShared = names.some((n) => sharedSlotMap.has(n));
+    if (!hasShared) return undefined;
+
+    const usedSlots = new Set<number>();
+    const result: Record<string, number> = Object.create(null);
+
+    // Respect any explicit slots on the panel plot first
+    if (p.plot?.entitySlots) {
+      for (const [k, v] of Object.entries(p.plot.entitySlots)) {
+        result[k] = v;
+        usedSlots.add(v);
+      }
+    }
+    // Assign canonical slots to shared entities
+    for (const name of names) {
+      if (Object.prototype.hasOwnProperty.call(result, name)) continue;
+      const sharedSlot = sharedSlotMap.get(name);
+      if (sharedSlot !== undefined) {
+        result[name] = sharedSlot;
+        usedSlots.add(sharedSlot);
+      }
+    }
+    // Assign non-colliding slots to local unshared entities in this panel
+    let nextSlot = 0;
+    for (const name of names) {
+      if (Object.prototype.hasOwnProperty.call(result, name)) continue;
+      while (usedSlots.has(nextSlot)) nextSlot++;
+      result[name] = nextSlot;
+      usedSlots.add(nextSlot);
+      nextSlot++;
+    }
+    return result;
+  });
 }
 
 function measurePanelHeader(badge: string, panel: PanelSpec): { width: number; height: number } {
@@ -116,9 +251,12 @@ export async function layoutPanels(
     Math.max(1, panelSpecs.length)
   );
 
+  // Compute per-panel Color Threading slots (shared entities locked, local entities non-colliding)
+  const panelEntitySlots = computePanelEntitySlots(panelSpecs);
+
   // Lay out every sub-panel in parallel
   const subLayouts = await Promise.all(
-    panelSpecs.map((panel) => layoutSingle(buildSubPanelSpec(spec, panel)))
+    panelSpecs.map((panel, i) => layoutSingle(buildSubPanelSpec(spec, panel, panelEntitySlots[i])))
   );
 
   // Pack panels into rows respecting colSpan
@@ -212,10 +350,14 @@ export async function layoutPanels(
         gap * (item.colSpan - 1);
       const targetInnerW = Math.floor(targetColW - frameInset * 2);
       if (targetInnerW > item.layout.width + 24) {
-        const resizedSpec = buildSubPanelSpec(spec, {
-          ...item.spec,
-          plot: { ...item.spec.plot, width: targetInnerW },
-        });
+        const resizedSpec = buildSubPanelSpec(
+          spec,
+          {
+            ...item.spec,
+            plot: { ...item.spec.plot, width: targetInnerW },
+          },
+          panelEntitySlots[item.index]
+        );
         const resized = await layoutSingle(resizedSpec);
         item.layout = resized;
         item.naturalW = Math.ceil(Math.max(resized.width + frameInset * 2, item.headerW));

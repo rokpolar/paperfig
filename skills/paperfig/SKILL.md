@@ -34,16 +34,28 @@ Each academic design system has its **own dedicated layout engine, visual primit
 
 > **GitHub README Mode** (non-paper repository visuals): Omit `system:` and use `theme: github-light` / `github-dark` with `--readme-dual` so Light/Dark SVGs switch automatically via `<picture>`.
 
-### Step 2 — Author Clean, Concise YAML
-- **Provider-Invariant Anti-Slop Rules** (also enforced deterministically by each system's compiler!):
+### Step 2 — Plan the Figure Story Before Writing YAML
+- **One-Sentence Claim & Panel Arc** (especially for multi-panel `panels:` figures):
+  - Define the **one sentence** the figure must prove to a reader who reads nothing else.
+  - Structure multi-panel composites purposefully: Panel `a` = **hook / overview** (assumes zero prior context), Panel `b` = **primary quantitative claim**, remaining panels = **supporting evidence / ablations / bounds**.
+- **Novelty Spotlight Principle** *(architecture diagrams)*:
+  - Do NOT give every standard/baseline block equal visual weight. De-emphasize unmodified baseline pipelines (`dimmed: true` or `role: neutral`) and visually spotlight the **novel contribution** via `highlight`, `zoomFrom:` callout cones, or proportional `weight:`.
+- **Global Color Threading Across Panels**:
+  - Reuse the **exact same series/method name** across panels (PaperFig automatically locks shared entities to the same palette color across plots!) or declare root `entityColors: { "Ours": "#0072B2" }` so a reader never has to re-learn a legend.
+- **Scientific Correctness & Provider-Invariant Anti-Slop Rules** (deterministically checked by `paperfig check`!):
   - **NEVER** add `cardStyle: left-accent`, `glass`, `icon:`, `tags:`, corner `badge:` pills, or marketing `subtitle` banners to academic figures.
-  - Keep labels concise (`2–4` words + optional short `sublabel` or `$LaTeX$` formula); omit multi-bullet `details:` walls.
+  - **NEVER** use `yScale: log` on filled `bar` / `grouped-bar` charts (distorts zero-based bar ratios — use `line`/`scatter` or linear scale).
+  - Always center `palette: diverging` heatmaps symmetrically around semantic `0` (e.g. `valueDomain: [-1, 1]`).
+  - Set `better: higher` or `better: lower` on plots where metric polarity (e.g., FID, RMSE, Latency vs. Accuracy) is not immediately obvious.
+  - Name concrete comparators (`"vLLM"`, `"AutoDock Vina"`, `"Cross-Attention"`) instead of bare generic words (`"Baseline 1"`, `"Previous"`).
+  - Avoid promotional AI buzzwords (`Revolutionary`, `Next-gen`, `Blazing fast`, `Seamless`, `Groundbreaking`) in titles/labels, and verify any claim in a panel title holds for every plotted row.
+  - Keep labels concise (`2–4` words + optional short `sublabel` or `$LaTeX$` formula); keep narrative annotations `<= 6` per panel and move secondary context to `\caption{...}`.
   - Omit figure-level `title:` on standalone paper figures (LaTeX `\caption{...}` carries the title).
   - Wrap strings with LaTeX backslashes in **single quotes** (e.g., `'$\gamma_1, \beta_1$'`).
-  - Use semantic `role` (`input`, `encoder`, `attention`, `decoder`, `output`, `loss`, `memory`, `freeze`, `accent`, `neutral`) rather than raw hex colors.
+  - Use semantic `role` (`input`, `encoder`, `attention`, `decoder`, `output`, `loss`, `memory`, `freeze`, `accent`, `neutral`) rather than raw hex colors; avoid saturated red/green custom pairs (CVD unsafe).
 
-### Step 3 — Mandatory Self-Verification Loop (`paperfig check`)
-Always run the deterministic collision + style-contract verifier before building:
+### Step 3 — Mandatory Self-Verification & Perceptual QA Loop
+Always run the deterministic collision + style + scientific-correctness verifier before building:
 
 ```bash
 paperfig check <figure.yaml> --json
@@ -53,10 +65,12 @@ Verify:
 - `"ok": true`
 - `"warnings": []`
 - `"styleAudit.violations": []`
+- `"correctnessAudit.violations": []` (also review any `correctnessAudit.suggestions`)
 - `"collisions.totalIssues": 0`
 - Aim for `"score" >= 85`.
 
-If `"ok"` is `false`, inspect the exact collision or `styleAudit.violations` entries, fix the YAML, and re-run `paperfig check` until `"ok": true`.
+If `"ok"` is `false`, inspect the exact collision, `styleAudit.violations`, or `correctnessAudit.violations` entries, fix the YAML, and re-run `paperfig check` until `"ok": true`.
+When visual inspection is available, render the output once and inspect per-panel legibility (contrast, leader lines, zero-value clarity). **Do not re-decorate a clean passing panel** — adding marks or labels to an already legible panel is a regression.
 
 ### Step 4 — Build Final Assets
 ```bash

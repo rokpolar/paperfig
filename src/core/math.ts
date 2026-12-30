@@ -310,6 +310,41 @@ export function escapeXml(str: string): string {
     .replace(/'/g, '&apos;');
 }
 
+/** Own-property lookup safe against prototype keys such as "constructor" or "toString". */
+export function ownLookup<T>(record: Record<string, T> | undefined, key: string): T | undefined {
+  if (!record || !Object.prototype.hasOwnProperty.call(record, key)) return undefined;
+  return record[key];
+}
+
+/**
+ * Normalizes a literal CSS color into an SVG 1.1 / PDF-safe opaque literal.
+ * Drops `currentColor`, strips alpha from #RGBA/#RRGGBBAA, and converts rgb()/rgba() to #RRGGBB.
+ */
+export function sanitizeSvgColor(color?: string): string | undefined {
+  if (!color) return undefined;
+  const s = color.trim();
+  if (!s || /^currentcolor$/i.test(s) || /^transparent$/i.test(s)) return undefined;
+  if (/^#[0-9a-f]{6}$/i.test(s)) return s;
+  if (/^#[0-9a-f]{3}$/i.test(s)) {
+    return `#${s[1]}${s[1]}${s[2]}${s[2]}${s[3]}${s[3]}`;
+  }
+  if (/^#[0-9a-f]{8}$/i.test(s)) return s.slice(0, 7);
+  if (/^#[0-9a-f]{4}$/i.test(s)) {
+    return `#${s[1]}${s[1]}${s[2]}${s[2]}${s[3]}${s[3]}`;
+  }
+  const rgbMatch = s.match(
+    /^rgba?\(\s*(\d{1,3})\s*[,\s]\s*(\d{1,3})\s*[,\s]\s*(\d{1,3})(?:\s*[,/]\s*[\d.%]+)?\s*\)$/i
+  );
+  if (rgbMatch) {
+    const hex = [rgbMatch[1], rgbMatch[2], rgbMatch[3]]
+      .map((n) => Math.max(0, Math.min(255, Number(n))).toString(16).padStart(2, '0'))
+      .join('');
+    return `#${hex}`;
+  }
+  if (/^[a-z]+$/i.test(s)) return s;
+  return undefined;
+}
+
 export function fmt(n: number): string {
   return Number(n.toFixed(2)).toString();
 }

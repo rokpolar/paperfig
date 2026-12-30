@@ -25,6 +25,7 @@ A PaperFig YAML document uses **one** of three root modes:
 | `padding` | `number` | `32` | Outer canvas margin in px (8–120) |
 | `spacing` | `{ node, layer, group }` | `24, 38, 18` | Layout spacing in px (`node` 10–200, `layer` 16–260, `group` 12–100) |
 | `widthMode` | `WidthMode` | `auto` | Physical width preset for vector PDF & LaTeX: `auto`, `single-col` (3.25 in), `nature-single` (89 mm), `neurips-text` (5.5 in), `double-col` (6.75 in), `nature-double` (183 mm) |
+| `entityColors` | `Record<string, Color>` | — | Optional global Color Threading map (`{ "Ours": "#0072B2" }`) locking entity colors consistently across every panel |
 
 ---
 
@@ -131,7 +132,8 @@ plot:
   yLabel: Validation accuracy
   y2Label: GPU Utilization (%)   # Optional secondary right Y-axis (systems-blueprint; pair with series.yAxis: right)
   y2Domain: [0, 100]
-  xScale: linear             # linear | log (numeric line/scatter)
+  better: higher             # Optional upright direction-of-goodness cue: higher | lower (vector arrow, PDF-safe)
+  xScale: linear             # linear | log (numeric line/scatter; log disallowed on filled bars)
   yScale: linear             # linear | log
   yDomain: [0, 100]          # Optional explicit [min, max]; otherwise nice-number auto ticks
   yUnit: '%'                 # Optional tick suffix (also xUnit, y2Unit, yFormat: '1f' | '2f' | '%')
