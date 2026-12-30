@@ -1,5 +1,69 @@
 import { z } from 'zod';
 
+export const DesignSystemIdSchema = z.enum([
+  'ml-block',
+  'systems-blueprint',
+  'nature-editorial',
+]);
+export type DesignSystemId = z.infer<typeof DesignSystemIdSchema>;
+
+export const NodePrimitiveKindSchema = z.enum([
+  'default',
+  'op',
+  'token-grid',
+  'trapezoid',
+  'trapezoid-up',
+  'strata',
+  'table',
+  'matrix-patch',
+  'vector-strip',
+  'drum',
+  'ellipsis',
+]);
+export type NodePrimitiveKind = z.infer<typeof NodePrimitiveKindSchema>;
+
+export const StratumSpecSchema = z.object({
+  label: z.string(),
+  sublabel: z.string().optional(),
+  shade: z.enum(['white', 'light', 'mid', 'dark']).optional(),
+});
+export type StratumSpec = z.infer<typeof StratumSpecSchema>;
+
+export const TableSpecSchema = z.object({
+  headers: z.array(z.string()).optional(),
+  rows: z.array(z.array(z.string())).min(1),
+  cellFills: z.array(z.array(z.string().optional())).optional(),
+});
+export type TableSpec = z.infer<typeof TableSpecSchema>;
+
+export const WireLegendItemSchema = z.object({
+  label: z.string().min(1),
+  style: z.enum(['solid', 'dashed', 'dotted']).optional().default('solid'),
+  color: z.string().optional(),
+  arrow: z.enum(['end', 'both', 'none']).optional().default('end'),
+});
+export type WireLegendItem = z.infer<typeof WireLegendItemSchema>;
+
+export const DataTrackSpecSchema = z.object({
+  id: z.string().min(1),
+  label: z.string().min(1),
+  color: z.string().optional(),
+  role: z.enum([
+    'input',
+    'encoder',
+    'attention',
+    'decoder',
+    'output',
+    'loss',
+    'memory',
+    'freeze',
+    'accent',
+    'neutral',
+  ]).optional(),
+  glyph: z.enum(['matrix', 'strip', 'drum', 'none']).optional(),
+});
+export type DataTrackSpec = z.infer<typeof DataTrackSpecSchema>;
+
 export const ThemeIdSchema = z.enum([
   'neurips',
   'ieee',
@@ -102,6 +166,14 @@ export const NodeSpecSchema = z.object({
   stroke: ColorSchema.optional(),
   textColor: ColorSchema.optional(),
   dashed: z.boolean().optional(),
+  kind: NodePrimitiveKindSchema.optional(),
+  tokens: z.array(z.string()).optional(),
+  dimmed: z.boolean().optional(),
+  strata: z.array(StratumSpecSchema).optional(),
+  table: TableSpecSchema.optional(),
+  cascade: z.boolean().optional(),
+  weight: z.number().positive().optional(),
+  glyph: z.enum(['matrix', 'strip', 'drum', 'none']).optional(),
 });
 export type NodeSpec = z.infer<typeof NodeSpecSchema>;
 
@@ -114,6 +186,11 @@ export const GroupSpecSchema = z.object({
   style: z.enum(['dashed', 'solid', 'subtle']).optional().default('dashed'),
   padding: z.number().min(8).max(80).optional(),
   direction: LayoutDirectionSchema.optional(),
+  repeat: z.string().optional(),
+  dimmed: z.boolean().optional(),
+  variant: z.enum(['stack', 'column', 'zone', 'enclosure', 'pool', 'slab']).optional(),
+  tierBreak: z.boolean().optional(),
+  cascade: z.boolean().optional(),
 });
 export type GroupSpec = z.infer<typeof GroupSpecSchema>;
 
@@ -131,6 +208,9 @@ export const EdgeSpecSchema = z.object({
   toSide: PortSideSchema.optional().default('auto'),
   arc: z.number().optional(),
   dashed: z.boolean().optional(),
+  rail: z.enum(['left', 'right', 'residual', 'cond']).optional(),
+  track: z.string().optional(),
+  recycle: z.boolean().optional(),
 });
 export type EdgeSpec = z.infer<typeof EdgeSpecSchema>;
 
@@ -165,6 +245,11 @@ const plotOptions = {
   annotations: z.array(z.object({
     x: coordinate, y: finite, text: z.string(),
     dx: finite.optional(), dy: finite.optional(), role: SemanticRoleSchema.optional(),
+  })).optional(),
+  significance: z.array(z.object({
+    from: z.string().min(1),
+    to: z.string().min(1),
+    label: z.string().min(1),
   })).optional(),
 };
 
@@ -291,10 +376,13 @@ export const PanelSpecSchema = z
     title: z.string().optional(),
     subtitle: z.string().optional(),
     colSpan: z.number().int().min(1).max(6).optional().default(1),
+    system: DesignSystemIdSchema.optional(),
     direction: LayoutDirectionSchema.optional(),
     cardStyle: CardStyleSchema.optional(),
     padding: z.number().min(8).max(120).optional().default(18),
     spacing: SpacingSpecSchema,
+    wireLegend: z.array(WireLegendItemSchema).optional(),
+    tracks: z.array(DataTrackSpecSchema).optional(),
     groups: z.array(GroupSpecSchema).optional().default([]),
     nodes: z.array(NodeSpecSchema).optional().default([]),
     edges: z.array(EdgeSpecSchema).optional().default([]),
@@ -321,12 +409,15 @@ export const DiagramSpecSchema = z
     title: z.string().optional(),
     subtitle: z.string().optional(),
     caption: z.string().optional(),
+    system: DesignSystemIdSchema.optional(),
     theme: ThemeIdSchema.optional().default('neurips'),
     cardStyle: CardStyleSchema.optional(),
     direction: LayoutDirectionSchema.optional().default('LR'),
     padding: z.number().min(8).max(120).optional().default(32),
     spacing: SpacingSpecSchema,
     widthMode: WidthModeSchema.optional().default('auto'),
+    wireLegend: z.array(WireLegendItemSchema).optional(),
+    tracks: z.array(DataTrackSpecSchema).optional(),
     panelLayout: PanelLayoutSpecSchema.optional(),
     panels: z.array(PanelSpecSchema).optional(),
     groups: z.array(GroupSpecSchema).optional().default([]),
@@ -383,6 +474,9 @@ export interface PositionedEdge {
 }
 
 export interface DiagramLayout {
+  system?: DesignSystemId;
+  systemData?: Record<string, unknown>;
+  styleAudit?: import('../systems/types').StyleAuditReport;
   plot?: import('./plot').ComputedPlotLayout;
   panels?: import('./panels').ComputedPanelsLayout;
   spec: DiagramSpec;

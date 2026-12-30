@@ -8,6 +8,8 @@ import {
 } from './schema';
 import { escapeXml, fmt, measureRichLine, renderRichLineSvg } from './math';
 import { getTheme, ThemeDefinition } from './themes';
+import { getDesignSystem } from '../systems';
+import type { DesignSystemId, StyleAuditReport, SystemPanelDefaults } from '../systems/types';
 
 export interface PositionedPanel {
   index: number;
@@ -59,12 +61,15 @@ export function formatPanelBadge(index: number, style: PanelLabelStyle, explicit
 
 export function buildSubPanelSpec(root: DiagramSpec, panel: PanelSpec): DiagramSpec {
   return {
+    system: panel.system ?? root.system,
     theme: root.theme,
     cardStyle: panel.cardStyle ?? root.cardStyle,
     direction: panel.direction ?? root.direction,
     padding: panel.padding ?? 18,
     spacing: panel.spacing ?? root.spacing,
     widthMode: 'auto',
+    wireLegend: panel.wireLegend,
+    tracks: panel.tracks,
     groups: panel.groups ?? [],
     nodes: panel.nodes ?? [],
     edges: panel.edges ?? [],
@@ -92,17 +97,19 @@ export async function layoutPanels(
   layoutSingle: (subSpec: DiagramSpec) => Promise<DiagramLayout>
 ): Promise<DiagramLayout> {
   const panelSpecs = spec.panels ?? [];
+  const sysDefaults = spec.system ? getDesignSystem(spec.system).panelDefaults : undefined;
   const theme = getTheme(spec.theme);
   const cfg = spec.panelLayout ?? {
-    gap: 22,
+    gap: sysDefaults?.gap ?? 22,
     alignHeights: true,
   };
 
-  const gap = cfg.gap ?? 22;
-  const labelStyle = cfg.labelStyle ?? theme.panelLabelStyle ?? 'lower-paren';
-  const labelPosition: PanelLabelPosition = cfg.labelPosition ?? theme.panelLabelPosition ?? 'top';
+  const gap = spec.panelLayout?.gap ?? sysDefaults?.gap ?? 22;
+  const labelStyle = cfg.labelStyle ?? sysDefaults?.labelStyle ?? theme.panelLabelStyle ?? 'lower-paren';
+  const labelPosition: PanelLabelPosition =
+    cfg.labelPosition ?? sysDefaults?.labelPosition ?? theme.panelLabelPosition ?? 'top';
   const frame: PanelFrameStyle =
-    cfg.frame ?? theme.panelFrame ?? (theme.category === 'paper' ? 'none' : 'subtle');
+    cfg.frame ?? sysDefaults?.frame ?? theme.panelFrame ?? (theme.category === 'paper' ? 'none' : 'subtle');
   const alignHeights = cfg.alignHeights ?? true;
   const columns = Math.min(
     Math.max(1, cfg.columns ?? (panelSpecs.length <= 3 ? panelSpecs.length : 2)),
@@ -297,7 +304,24 @@ export async function layoutPanels(
 
   const captionY = captionM ? height - pad - captionM.height / 2 : undefined;
 
+  const aggregatedAudit: StyleAuditReport | undefined = spec.system
+    ? {
+        system: spec.system,
+        normalizations: positioned.flatMap((p) =>
+          (p.layout.styleAudit?.normalizations ?? []).map((n) => `[${p.id}] ${n}`)
+        ),
+        violations: positioned.flatMap((p) =>
+          (p.layout.styleAudit?.violations ?? []).map((v) => `[${p.id}] ${v}`)
+        ),
+        suggestions: positioned.flatMap((p) =>
+          (p.layout.styleAudit?.suggestions ?? []).map((s) => `[${p.id}] ${s}`)
+        ),
+      }
+    : undefined;
+
   return {
+    system: spec.system,
+    styleAudit: aggregatedAudit,
     spec,
     width,
     height,
@@ -320,6 +344,98 @@ export async function layoutPanels(
     nodeMap: new Map(),
     groupMap: new Map(),
   };
+}
+
+export function renderSystemPanelChromeSvg(
+  panel: PositionedPanel,
+  frame: PanelFrameStyle,
+  labelPosition: PanelLabelPosition,
+  defaults: SystemPanelDefaults,
+  systemId: DesignSystemId,
+  cleanForExport = true
+): string {
+  const parts: string[] = [];
+  const { x, y, width, height, badge, spec } = panel;
+  const r = defaults.borderRadius;
+
+  if (frame === 'card' || frame === 'subtle') {
+    parts.push(
+      `<rect x="${fmt(x)}" y="${fmt(y)}" width="${fmt(width)}" height="${fmt(height)}" rx="${r}" ry="${r}" fill="${defaults.background}" stroke="${defaults.dividerColor ?? '#D1D5DB'}" stroke-width="0.85"/>`
+    );
+  }
+
+  if (badge || spec.title || spec.subtitle) {
+    if (labelPosition === 'bottom') {
+      const bottomY = y + height - (spec.subtitle ? 26 : 14);
+      const bm = badge ? measureRichLine(badge, 12, true) : { width: 0, height: 0 };
+      const tm = spec.title ? measureRichLine(spec.title, 12, false) : { width: 0, height: 0 };
+      const gapW = badge && spec.title ? 6 : 0;
+      let cursorX = x + (width - (bm.width + gapW + tm.width)) / 2;
+      if (badge) {
+        parts.push(
+          renderRichLineSvg(badge, cursorX + bm.width / 2, bottomY, {
+            fontSize: 12,
+            fontFamily: defaults.fontFamily,
+            fontWeight: 700,
+            fill: defaults.titleColor,
+          })
+        );
+        cursorX += bm.width + gapW;
+      }
+      if (spec.title) {
+        parts.push(
+          renderRichLineSvg(spec.title, cursorX + tm.width / 2, bottomY, {
+            fontSize: 12,
+            fontFamily: defaults.fontFamily,
+            fontWeight: systemId === 'ml-block' ? 500 : 400,
+            fill: defaults.titleColor,
+          })
+        );
+      }
+      if (spec.subtitle) {
+        parts.push(
+          renderRichLineSvg(spec.subtitle, x + width / 2, bottomY + 15, {
+            fontSize: 10.5,
+            fontFamily: defaults.fontFamily,
+            fontWeight: 400,
+            fill: defaults.subtitleColor,
+          })
+        );
+      }
+    } else {
+      const leftPad = frame === 'none' ? 2 : 12;
+      let cursorX = x + leftPad;
+      const baselineCenterY = y + 15;
+      if (badge) {
+        const badgeSize = systemId === 'nature-editorial' ? 14 : 12.5;
+        const bm = measureRichLine(badge, badgeSize, true);
+        parts.push(
+          renderRichLineSvg(badge, cursorX + bm.width / 2, baselineCenterY, {
+            fontSize: badgeSize,
+            fontFamily: defaults.fontFamily,
+            fontWeight: 700,
+            fill: defaults.titleColor,
+          })
+        );
+        cursorX += bm.width + 8;
+      }
+      if (spec.title) {
+        const tm = measureRichLine(spec.title, 12, systemId !== 'nature-editorial');
+        parts.push(
+          renderRichLineSvg(spec.title, cursorX + tm.width / 2, baselineCenterY, {
+            fontSize: 12,
+            fontFamily: defaults.fontFamily,
+            fontWeight: systemId === 'nature-editorial' ? 400 : 600,
+            fill: defaults.titleColor,
+          })
+        );
+      }
+    }
+  }
+
+  return cleanForExport
+    ? `<g>${parts.join('')}</g>`
+    : `<g data-pf-panel-chrome="${escapeXml(panel.id)}">${parts.join('')}</g>`;
 }
 
 export function renderPanelChromeSvg(

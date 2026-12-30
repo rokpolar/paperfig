@@ -15,6 +15,9 @@ const lightDark = (base: string): Output[] => [
 ];
 
 const ASSETS: Record<string, Output[]> = {
+  'examples/system-ml-block.yaml': [['docs/assets/system-ml-block.svg']],
+  'examples/system-systems-blueprint.yaml': [['docs/assets/system-systems-blueprint.svg']],
+  'examples/system-nature-editorial.yaml': [['docs/assets/system-nature-editorial.svg']],
   'examples/multimodal-paper.yaml': [['docs/assets/multimodal-paper.svg']],
   'examples/ablation-plot.yaml': [['docs/assets/ablation-plot.svg']],
   'examples/neurips-composite.yaml': [['docs/assets/neurips-composite.svg']],

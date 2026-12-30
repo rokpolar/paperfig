@@ -1,0 +1,68 @@
+system: nature-editorial
+widthMode: nature-double
+panelLayout:
+  columns: 1
+  gap: 28
+panels:
+  - id: pipeline
+    title: End-to-end biomolecular structure prediction architecture
+    direction: LR
+    tracks:
+      - { id: inputs, label: Inputs, color: "#123693", glyph: strip }
+      - { id: pair, label: Pair, color: "#0072B2", glyph: matrix }
+      - { id: single, label: Single, color: "#E69F00", glyph: strip }
+    nodes:
+      - id: search
+        label: Genetic search
+        kind: drum
+        role: input
+      - id: embed
+        label: Input embedder
+        sublabel: "3 blocks"
+        weight: 3
+        role: neutral
+      - id: msa
+        label: MSA module
+        sublabel: "4 blocks"
+        weight: 4
+        glyph: matrix
+        role: encoder
+      - id: pairformer
+        label: Pairformer
+        sublabel: "48 blocks"
+        weight: 48
+        role: attention
+      - id: diffusion
+        label: Diffusion module
+        sublabel: "3 + 24 + 3 blocks"
+        weight: 30
+        role: decoder
+      - id: confidence
+        label: Confidence module
+        sublabel: "4 blocks"
+        weight: 4
+        role: output
+    edges:
+      - { from: search, to: embed, track: inputs }
+      - { from: embed, to: msa, track: pair }
+      - { from: msa, to: pairformer, track: pair }
+      - { from: pairformer, to: diffusion, track: single }
+      - { from: diffusion, to: confidence, track: inputs }
+      - { from: pairformer, to: msa, recycle: true, label: Recycling }
+  - id: benchmark
+    title: Complex structure prediction accuracy across benchmarks
+    plot:
+      kind: bar
+      width: 520
+      height: 240
+      yLabel: Success (%)
+      yDomain: [0, 100]
+      showValues: false
+      bars:
+        - { label: "AF3\n2019 cut-off", value: 76.4, error: 4.1, role: accent, highlight: true }
+        - { label: "AutoDock\nVina", value: 52.3, error: 4.8, role: neutral }
+        - { label: "RoseTTAFold\nAll-Atom", value: 42.0, error: 4.5, role: neutral }
+        - { label: "DiffDock\nBaseline", value: 38.2, error: 4.2, role: neutral }
+      significance:
+        - { from: "AF3\n2019 cut-off", to: "AutoDock\nVina", label: "***" }
+        - { from: "AutoDock\nVina", to: "RoseTTAFold\nAll-Atom", label: "**" }

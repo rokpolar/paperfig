@@ -1,0 +1,97 @@
+system: systems-blueprint
+widthMode: double-col
+panelLayout:
+  columns: 2
+  gap: 24
+panels:
+  - id: arch
+    title: Distributed KV-Cache & Storage Serving Architecture
+    direction: LR
+    wireLegend:
+      - { label: Control RPC, style: dashed, color: "#4A7EC7" }
+      - { label: KV Block Transfer, style: solid, color: "#000000" }
+    groups:
+      - id: ctrl
+        label: Control Plane
+        role: decoder
+        style: solid
+        variant: enclosure
+      - id: worker0
+        label: Worker Node 0
+        role: encoder
+        style: solid
+        variant: enclosure
+      - id: workerN
+        label: Worker Node N - 1
+        role: encoder
+        style: solid
+        variant: enclosure
+        cascade: true
+    nodes:
+      - id: sched
+        label: Global Scheduler
+        role: decoder
+        group: ctrl
+      - id: kv_mgr
+        label: KV Cache Manager
+        kind: table
+        table:
+          headers: ["Logical", "Physical", "State"]
+          rows:
+            - ["Blk 0", "GPU #4", "Pinned"]
+            - ["Blk 1", "GPU #7", "Active"]
+            - ["Blk 2", "DRAM #2", "Cached"]
+        role: neutral
+        group: ctrl
+      - id: cache0
+        label: Cache Engine
+        role: neutral
+        group: worker0
+      - id: shard0
+        label: Model Shard 0
+        role: neutral
+        group: worker0
+      - id: storage0
+        label: Local Storage Stack
+        kind: strata
+        strata:
+          - { label: In-memory MVCC, shade: light }
+          - { label: KV storage engine, shade: mid }
+        group: worker0
+      - id: dots
+        label: "..."
+        kind: ellipsis
+      - id: cacheN
+        label: Cache Engine
+        role: neutral
+        group: workerN
+      - id: shardN
+        label: Model Shard N - 1
+        role: neutral
+        group: workerN
+    edges:
+      - { from: sched, to: kv_mgr, step: 1 }
+      - { from: sched, to: worker0, step: 2, style: dashed, role: encoder }
+      - { from: kv_mgr, to: worker0, step: 3 }
+      - { from: kv_mgr, to: workerN, step: 4 }
+  - id: perf
+    title: Serving Throughput Under Memory Pressure
+    plot:
+      kind: grouped-bar
+      width: 340
+      height: 270
+      yLabel: Throughput (req/s)
+      yDomain: [0, 32]
+      showValues: true
+      legend: top
+      categories: ["ShareGPT", "Alpaca", "LongCtx"]
+      series:
+        - name: Static KV
+          values: [8.4, 11.2, 4.1]
+          errors: [0.6, 0.8, 0.4]
+        - name: PagedAttention
+          values: [21.6, 26.8, 14.9]
+          errors: [0.9, 1.1, 0.7]
+        - name: Disagg. Pool (Ours)
+          values: [27.4, 29.8, 22.5]
+          errors: [0.8, 0.9, 0.8]

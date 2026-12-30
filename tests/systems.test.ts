@@ -1,0 +1,156 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { describe, expect, it } from 'vitest';
+import { auditLayoutCollisions, layoutDiagram } from '../src/core/layout';
+import { exportStandaloneSvg } from '../src/export/svg';
+import { exportVectorPdf } from '../src/export/pdf';
+import { DESIGN_SYSTEM_LIST, getDesignSystem } from '../src/systems';
+import { assertPureSvg, parseOk } from './helpers';
+
+const SLOP_POLLUTED_YAML = `
+title: Revolutionary System Architecture
+subtitle: Next-gen blazing fast cloud AI pipeline
+cardStyle: left-accent
+direction: LR
+groups:
+  - { id: g1, label: Core Engine, badge: New, role: encoder }
+nodes:
+  - id: a
+    label: Input Encoder
+    icon: cpu
+    badge: Frozen
+    tags: [fast, v2, cloud]
+    shape: pill
+    role: input
+    group: g1
+  - id: b
+    label: Attention Core
+    icon: brain
+    shape: rounded
+    role: attention
+    group: g1
+  - id: c
+    label: Output Head
+    icon: rocket
+    tags: [sota]
+    shape: rounded
+    role: output
+edges:
+  - { from: a, to: b, curve: curved, arc: 40 }
+  - { from: b, to: c }
+`;
+
+describe('3 completely isolated academic design systems', () => {
+  it('registers ml-block, systems-blueprint, and nature-editorial independently', () => {
+    expect(DESIGN_SYSTEM_LIST.map((s) => s.id)).toEqual([
+      'ml-block',
+      'systems-blueprint',
+      'nature-editorial',
+    ]);
+    for (const s of DESIGN_SYSTEM_LIST) {
+      expect(s.references.length).toBeGreaterThanOrEqual(3);
+      expect(getDesignSystem(s.id)).toBe(s);
+    }
+  });
+
+  it.each([
+    ['examples/system-ml-block.yaml', 'ml-block', 'neurips-text'],
+    ['examples/system-systems-blueprint.yaml', 'systems-blueprint', 'double-col'],
+    ['examples/system-nature-editorial.yaml', 'nature-editorial', 'nature-double'],
+  ] as const)('flagship %s passes zero-collision, pure-SVG, determinism, and PDF export', async (file, expectedSys, expectedWidthMode) => {
+    const yaml = fs.readFileSync(path.resolve(file), 'utf-8');
+    const { spec, warnings } = parseOk(yaml);
+    expect(warnings).toEqual([]);
+    expect(spec.system).toBe(expectedSys);
+
+    const layout = await layoutDiagram(spec);
+    expect(layout.system).toBe(expectedSys);
+    expect(auditLayoutCollisions(layout)).toMatchObject({ totalIssues: 0 });
+    expect(layout.styleAudit?.violations ?? []).toEqual([]);
+
+    const svg = exportStandaloneSvg(layout);
+    assertPureSvg(svg, layout.width, layout.height);
+
+    // Determinism across repeated runs
+    const again = await layoutDiagram(spec);
+    expect(exportStandaloneSvg(again)).toBe(svg);
+
+    // True vector PDF export with venue width preset
+    const { buffer, page } = await exportVectorPdf(layout);
+    expect(buffer.subarray(0, 5).toString('ascii')).toBe('%PDF-');
+    expect(page.mode).toBe(expectedWidthMode);
+  });
+
+  it('produces unmistakably distinct structural designs on the exact same input YAML', async () => {
+    const yaml = fs.readFileSync(path.resolve('examples/neurips-composite.yaml'), 'utf-8');
+    const { spec } = parseOk(yaml);
+
+    const mlLayout = await layoutDiagram({ ...spec, system: 'ml-block' });
+    const sysLayout = await layoutDiagram({ ...spec, system: 'systems-blueprint' });
+    const natLayout = await layoutDiagram({ ...spec, system: 'nature-editorial' });
+
+    for (const l of [mlLayout, sysLayout, natLayout]) {
+      expect(auditLayoutCollisions(l)).toMatchObject({ totalIssues: 0 });
+      assertPureSvg(exportStandaloneSvg(l), l.width, l.height);
+    }
+
+    const mlSvg = exportStandaloneSvg(mlLayout);
+    const sysSvg = exportStandaloneSvg(sysLayout);
+    const natSvg = exportStandaloneSvg(natLayout);
+
+    // Distinct dimensions (completely different layout geometry — NOT just color swaps!)
+    expect(mlLayout.width).not.toBe(sysLayout.width);
+    expect(sysLayout.width).not.toBe(natLayout.width);
+
+    // Distinct typography & graphic signatures:
+    // ml-block: Seaborn darkgrid (#EFEFF4 / #F4F5F8) + borderless pastel pills
+    expect(mlSvg).toContain('#F4F5F8');
+    expect(mlSvg).toContain('#EFEFF4');
+    // systems-blueprint: Times serif + sharp 0px black ink + hatched bars + bottom (a)/(b)
+    expect(sysSvg).toContain('Times New Roman');
+    expect(sysSvg).toContain('patternTransform="rotate(45)"');
+    expect(sysLayout.panels!.labelPosition).toBe('bottom');
+    // nature-editorial: Helvetica + 0.7px hairlines + frameless bold lowercase a/b/c
+    expect(natSvg).toContain('Helvetica');
+    expect(natSvg).toContain('stroke-width="0.7"');
+    expect(natLayout.panels!.labelStyle).toBe('lower-bold');
+    expect(natLayout.panels!.frame).toBe('none');
+  });
+
+  it.each(['ml-block', 'systems-blueprint', 'nature-editorial'] as const)(
+    'deterministically strips AI/SaaS slop in %s regardless of input YAML quality',
+    async (sysId) => {
+      const { spec } = parseOk(SLOP_POLLUTED_YAML);
+      const layout = await layoutDiagram({ ...spec, system: sysId });
+      expect(layout.styleAudit?.normalizations.length ?? 0).toBeGreaterThan(0);
+      expect(auditLayoutCollisions(layout)).toMatchObject({ totalIssues: 0 });
+
+      const svg = exportStandaloneSvg(layout);
+      assertPureSvg(svg, layout.width, layout.height);
+      // Slop tag clouds and corner badges must never leak into the rendered paper figure
+      expect(svg).not.toContain('>fast<');
+      expect(svg).not.toContain('>cloud<');
+      expect(svg).not.toContain('>sota<');
+    }
+  );
+
+  it('supports CLI "paperfig systems" and "paperfig check --system --json"', () => {
+    const cli = path.resolve('dist-cli/index.js');
+    if (!fs.existsSync(cli)) return;
+    const listOut = execFileSync(process.execPath, [cli, 'systems'], { encoding: 'utf-8' });
+    expect(listOut).toContain('ml-block');
+    expect(listOut).toContain('systems-blueprint');
+    expect(listOut).toContain('nature-editorial');
+
+    const checkOut = execFileSync(
+      process.execPath,
+      [cli, 'check', 'examples/system-nature-editorial.yaml', '--json'],
+      { encoding: 'utf-8' }
+    );
+    const report = JSON.parse(checkOut);
+    expect(report.ok).toBe(true);
+    expect(report.system).toBe('nature-editorial');
+    expect(report.collisions.totalIssues).toBe(0);
+  });
+});

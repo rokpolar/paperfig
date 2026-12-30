@@ -2,13 +2,20 @@
 
 **Agent Skill & CLI for publication-grade academic paper figures, scientific plots, multi-panel `(a)/(b)/(c)` composites, and GitHub README diagrams.**
 
-Write clean, Git-diffable YAML — verify zero overlaps deterministically with `paperfig check` — and compile to **100% pure native SVG** (real vector LaTeX `<path>` math, zero `<foreignObject>`) or **true vector PDF** sized to exact conference/journal column widths across **12 themes**, **6 card styles**, and **18 built-in SVG icons**.
+Write clean, Git-diffable YAML — verify zero overlaps and style-contract compliance deterministically with `paperfig check` — and compile to **100% pure native SVG** (real vector LaTeX `<path>` math, zero `<foreignObject>`) or **true vector PDF** across **3 completely independent academic design systems** (`ml-block`, `systems-blueprint`, `nature-editorial`) plus **12 themes** for GitHub READMEs.
 
-<p align="center">
-  <img alt="NeurIPS Multi-Panel Composite Figure" src="./docs/assets/neurips-composite.svg" width="100%" />
-</p>
+### 3 Completely Independent Academic Design Systems
 
-*(Multi-panel composite combining architecture diagram + ablation bar chart + Pareto frontier — compiled directly from [`examples/neurips-composite.yaml`](./examples/neurips-composite.yaml) to pure SVG and vector PDF.)*
+Grounded in **141 real published figures** across NeurIPS, ICLR, CVPR, OSDI, SOSP, NSDI, IEEE, *Nature*, and *Science*. Each system owns its **own isolated layout engine, primitive renderer, plot engine, and deterministic style enforcer** — guaranteeing unmistakable publication identity regardless of which AI model/provider writes the YAML:
+
+1. **`ml-block`** *(DiT / Transformer / VGGT / DeepSeek-V3)* — locked-width vertical stacks, borderless pastel pills, external `N ×` multiplier, residual & conditioning side rails, `token-grid`, Seaborn `darkgrid` plots ([`examples/system-ml-block.yaml`](./examples/system-ml-block.yaml)):
+<p align="center"><img alt="ML Block Design System" src="./docs/assets/system-ml-block.svg" width="100%" /></p>
+
+2. **`systems-blueprint`** *(vLLM / MetaDB / Mooncake / FlashInfer / IEEE)* — sharp `0px` black-ink nested enclosures, zero-gap `strata`, slotted KV `table`, `cascade`/`...` replicas, strict 90° bus wires, circled `①②③` steps, top wire legend, bottom `(a)/(b)` labels, 45° hatched B&W plots ([`examples/system-systems-blueprint.yaml`](./examples/system-systems-blueprint.yaml)):
+<p align="center"><img alt="Systems Blueprint Design System" src="./docs/assets/system-systems-blueprint.svg" width="100%" /></p>
+
+3. **`nature-editorial`** *(Nature Portfolio / AlphaFold 2 & 3 / MatterGen)* — Helvetica exclusively, proportional `weight:` modules, `0.7px` sharp hairlines, multi-track colored data highways, bottom dashed `Recycling` rail, inline `drum`/`matrix`/`strip` glyphs, frameless bold `a`/`b`/`c`, gridless plots + capless whiskers + `***` significance brackets ([`examples/system-nature-editorial.yaml`](./examples/system-nature-editorial.yaml)):
+<p align="center"><img alt="Nature Editorial Design System" src="./docs/assets/system-nature-editorial.svg" width="100%" /></p>
 
 <p align="center">
   <picture>
@@ -54,22 +61,20 @@ ln -sfn "$(pwd)/skills/paperfig" ~/.agents/skills/paperfig   # Universal Agent S
 ## CLI Usage
 
 ```bash
-# 1. Deterministic self-verification (exit 0 only when 0 warnings & 0 collisions)
-paperfig check examples/neurips-composite.yaml --json
+# 1. Deterministic self-verification (collisions + provider-invariant style contract)
+paperfig check examples/system-ml-block.yaml --json
 
-# 2. Export true vector PDF at exact conference column width + LaTeX \begin{figure*} snippet
-paperfig build examples/neurips-composite.yaml --out figures/fig1.pdf --width double-col --latex
+# 2. Export true vector PDF at exact conference/journal column width + LaTeX snippet
+paperfig build examples/system-nature-editorial.yaml --out figures/fig1.pdf --latex
 
-# 3. Export standalone pure SVG scientific plot
-paperfig build examples/ablation-plot.yaml --theme neurips --out figures/ablation.svg
+# 3. Override isolated design system from CLI (`ml-block` | `systems-blueprint` | `nature-editorial`)
+paperfig build examples/neurips-composite.yaml --system systems-blueprint --out figures/fig1.svg
 
 # 4. Build GitHub README Light + Dark SVGs + <picture> Markdown snippet
 paperfig build examples/readme-system-composite.yaml --readme-dual --out docs/assets
 
-# 5. Override theme or card style
-paperfig build diagram.yaml --theme stripe-clean --style left-accent --out arch.svg
-
-# 6. List all 12 themes
+# 5. List the 3 isolated design systems or 12 legacy/README themes
+paperfig systems
 paperfig themes
 ```
 
@@ -79,9 +84,10 @@ paperfig themes
 paperfig/
 ├── skills/paperfig/        # Standalone Agent Skill (SKILL.md + taste-profile.md + DSL ref)
 ├── src/
+│   ├── systems/            # 3 strictly isolated design systems: ml-block/, systems-blueprint/, nature-editorial/ (zero cross-imports)
 │   ├── core/               # Schema, YAML AST parser, ELK 2D layout, plot engine, panel composer, SVG renderer, 12 themes, MathJax, icons, scorer
 │   ├── export/             # Standalone SVG, GitHub Light/Dark <picture>, LaTeX snippet, true vector PDF
-│   └── cli/index.ts        # `paperfig check | build | themes`
+│   └── cli/index.ts        # `paperfig check | build | systems | themes`
 ├── examples/               # Sample diagrams, scientific plots, and multi-panel composites
 ├── docs/                   # DSL reference & generated SVG showcase assets
 ├── scripts/build-assets.ts # Regenerates docs/assets/*.svg

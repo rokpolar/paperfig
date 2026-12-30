@@ -1,6 +1,7 @@
 import { parseDiagramYaml } from './parser';
 import { auditLayoutCollisions, layoutDiagram } from './layout';
 import { hasMathSyntax } from './math';
+import type { DesignSystemId } from './schema';
 
 export interface DiagramQualityScore {
   total: number; // 0..100
@@ -22,7 +23,10 @@ export interface DiagramQualityScore {
 /**
  * Deterministic compiler-based quality scorer for PaperFig YAML (`paperfig check`).
  */
-export async function scoreDiagramYaml(yamlText: string): Promise<DiagramQualityScore> {
+export async function scoreDiagramYaml(
+  yamlText: string,
+  systemOverride?: DesignSystemId
+): Promise<DiagramQualityScore> {
   const parsed = parseDiagramYaml(yamlText);
   if (!parsed.ok) {
     return {
@@ -38,7 +42,8 @@ export async function scoreDiagramYaml(yamlText: string): Promise<DiagramQuality
     };
   }
 
-  const { spec, warnings } = parsed;
+  const { spec: parsedSpec, warnings } = parsed;
+  const spec = systemOverride ? { ...parsedSpec, system: systemOverride } : parsedSpec;
   const layout = await layoutDiagram(spec);
 
   const syntax = 30;
@@ -132,7 +137,7 @@ export async function scoreDiagramYaml(yamlText: string): Promise<DiagramQuality
     if (distinctShapes >= 2) expressiveness += 4;
     if (spec.groups.length >= 1) expressiveness += 4;
     if (hasSublabels) expressiveness += 3;
-    if (spec.title) expressiveness += 3;
+    if (spec.title || spec.system) expressiveness += 3;
   }
   expressiveness = Math.min(20, expressiveness);
 

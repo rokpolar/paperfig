@@ -6,12 +6,15 @@ import { auditLayoutCollisions, layoutDiagram } from '../core/layout';
 import {
   CardStyle,
   CardStyleSchema,
+  DesignSystemId,
+  DesignSystemIdSchema,
   ThemeId,
   ThemeIdSchema,
   WidthMode,
   WidthModeSchema,
 } from '../core/schema';
 import { THEME_LIST } from '../core/themes';
+import { DESIGN_SYSTEM_LIST } from '../systems';
 import {
   exportGithubReadmeBundle,
   exportStandaloneSvg,
@@ -26,13 +29,15 @@ function printHelp() {
 
 Usage:
   paperfig build <input.yaml> [options]
-  paperfig check <input.yaml> [--json]
+  paperfig check <input.yaml> [--system <id>] [--json]
+  paperfig systems
   paperfig themes
 
 Build Options:
   --out, -o <path>       Output file (.svg or .pdf) or directory (for --readme-dual)
   --pdf                  Export true vector PDF (auto-enabled when --out ends with .pdf)
   --width, -w <preset>   PDF column preset: auto | single-col | nature-single | neurips-text | double-col | nature-double
+  --system <id>          Use an isolated design system (ml-block | systems-blueprint | nature-editorial)
   --theme, -t <id>       Override theme (12 themes — run "paperfig themes" to list)
   --style, -s <style>    Override card chrome (soft-tint | header-band | left-accent | editorial | sketch | glass)
   --readme-dual          Export both light & dark GitHub README SVGs and print <picture> Markdown
@@ -64,6 +69,7 @@ const VALUE_FLAGS: Record<string, string> = {
   '-o': 'out',
   '--theme': 'theme',
   '-t': 'theme',
+  '--system': 'system',
   '--style': 'style',
   '-s': 'style',
   '--width': 'width',
@@ -99,7 +105,7 @@ function splitOnce(text: string, sep: string): [string, string?] {
   return idx < 0 ? [text] : [text.slice(0, idx), text.slice(idx + 1)];
 }
 
-async function handleCheck(inputPath: string, asJson: boolean) {
+async function handleCheck(inputPath: string, asJson: boolean, systemOverride?: DesignSystemId) {
   const absInput = path.resolve(process.cwd(), inputPath);
   if (!fs.existsSync(absInput)) {
     const msg = `File not found: ${absInput}`;
@@ -117,15 +123,18 @@ async function handleCheck(inputPath: string, asJson: boolean) {
     process.exit(1);
   }
 
+  const effectiveSpec = systemOverride ? { ...parsed.spec, system: systemOverride } : parsed.spec;
   const [layout, score] = await Promise.all([
-    layoutDiagram(parsed.spec),
-    scoreDiagramYaml(yamlText),
+    layoutDiagram(effectiveSpec),
+    scoreDiagramYaml(yamlText, systemOverride),
   ]);
   const collisions = auditLayoutCollisions(layout);
-  const ok = parsed.warnings.length === 0 && collisions.totalIssues === 0;
+  const styleViolations = layout.styleAudit?.violations ?? [];
+  const ok = parsed.warnings.length === 0 && collisions.totalIssues === 0 && styleViolations.length === 0;
 
   const report = {
     ok,
+    ...(layout.system ? { system: layout.system } : {}),
     score: score.total,
     dimensions: {
       width: layout.width,
@@ -139,6 +148,7 @@ async function handleCheck(inputPath: string, asJson: boolean) {
       ...(layout.panels ? { panels: layout.panels.panels.length } : {}),
     },
     warnings: parsed.warnings,
+    ...(layout.styleAudit ? { styleAudit: layout.styleAudit } : {}),
     collisions,
   };
 
@@ -146,12 +156,15 @@ async function handleCheck(inputPath: string, asJson: boolean) {
     console.log(JSON.stringify(report, null, 2));
   } else {
     const panelSuffix = layout.panels ? ` · ${layout.panels.panels.length}P` : '';
+    const sysTag = layout.system ? ` · [${layout.system}]` : '';
     console.log(
-      `${ok ? '✓ PASS' : '✗ FAIL'}  ${path.basename(absInput)}  (Score: ${score.total}/100 · ${
+      `${ok ? '✓ PASS' : '✗ FAIL'}  ${path.basename(absInput)}${sysTag}  (Score: ${score.total}/100 · ${
         layout.width
       }×${layout.height}px · ${score.nodeCount}N/${score.groupCount}G/${score.edgeCount}E${panelSuffix})`
     );
     for (const w of parsed.warnings) console.log(`  [warn] ${w}`);
+    for (const v of styleViolations) console.log(`  [style-violation] ${v}`);
+    for (const n of layout.styleAudit?.normalizations ?? []) console.log(`  [normalized] ${n}`);
     for (const x of collisions.groupOverlaps) console.log(`  [group-overlap] ${x}`);
     for (const x of collisions.nodeOverlaps) console.log(`  [node-overlap] ${x}`);
     for (const x of collisions.edgeNodeIntersections) console.log(`  [edge-hits-node] ${x}`);
@@ -178,6 +191,16 @@ async function main() {
     process.exit(0);
   }
 
+  if (cmd === 'systems') {
+    console.log('Available isolated PaperFig design systems:\n');
+    for (const s of DESIGN_SYSTEM_LIST) {
+      console.log(`  ${s.id.padEnd(20)} ${s.name}`);
+      console.log(`  ${''.padEnd(20)} ${s.description}`);
+      console.log(`  ${''.padEnd(20)} Refs: ${s.references.join(' · ')}\n`);
+    }
+    process.exit(0);
+  }
+
   if (cmd === 'themes') {
     console.log('Available PaperFig themes:\n');
     for (const t of THEME_LIST) {
@@ -186,13 +209,25 @@ async function main() {
     process.exit(0);
   }
 
+  let systemOverride: DesignSystemId | undefined;
+  if (typeof flags.system === 'string') {
+    const parsedSys = DesignSystemIdSchema.safeParse(flags.system);
+    if (!parsedSys.success) {
+      console.error(
+        `Error: Invalid design system "${flags.system}". Valid systems: ${DESIGN_SYSTEM_LIST.map((s) => s.id).join(', ')}`
+      );
+      process.exit(1);
+    }
+    systemOverride = parsedSys.data;
+  }
+
   if (cmd === 'check') {
     const inputPath = positional[1];
     if (!inputPath) {
       console.error('Error: Missing input YAML path. Example: paperfig check diagram.yaml --json');
       process.exit(1);
     }
-    await handleCheck(inputPath, Boolean(flags.json));
+    await handleCheck(inputPath, Boolean(flags.json), systemOverride);
     return;
   }
 
@@ -262,7 +297,11 @@ async function main() {
     console.warn(`Warning: ${w}`);
   }
 
-  const effectiveSpec = themeOverride ? { ...parsed.spec, theme: themeOverride } : parsed.spec;
+  const effectiveSpec = {
+    ...parsed.spec,
+    ...(themeOverride ? { theme: themeOverride } : {}),
+    ...(systemOverride ? { system: systemOverride } : {}),
+  };
   const layout = await layoutDiagram(effectiveSpec);
   const inputStem = path.basename(absInput, path.extname(absInput));
   const baseName = slugifyFilename(inputStem);

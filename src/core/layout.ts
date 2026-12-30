@@ -1,5 +1,6 @@
 import { layoutPlot } from './plot';
 import { layoutPanels } from './panels';
+import { getDesignSystem } from '../systems';
 import ELK, { ElkNode, ElkExtendedEdge } from 'elkjs/lib/elk.bundled.js';
 import {
   DiagramLayout,
@@ -216,6 +217,7 @@ function findFeedbackEdgeIndices(spec: DiagramSpec): Set<number> {
 
 export async function layoutDiagram(inputSpec: DiagramSpec): Promise<DiagramLayout> {
   if (inputSpec.panels?.length) return layoutPanels(inputSpec, layoutDiagram);
+  if (inputSpec.system) return getDesignSystem(inputSpec.system).layout(inputSpec);
   if (inputSpec.plot) return layoutPlot(inputSpec);
   const spec: DiagramSpec = { ...inputSpec, groups: breakGroupCycles(inputSpec.groups) };
   // Crisp, compact base spacing; ELK widens individual edges via elkEdge.labels without creating 180px voids

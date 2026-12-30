@@ -16,7 +16,10 @@ A PaperFig YAML document uses **one** of three root modes:
 | `title` | `string` | — | Optional centered figure header (supports inline `$LaTeX$`) |
 | `subtitle` | `string` | — | Optional secondary line below title |
 | `caption` | `string` | — | Shown on plots/composites and embedded in `--latex` `\begin{figure}` snippet |
-| `theme` | `ThemeId` | `neurips` | Paper: `neurips`, `cvpr-vivid`, `nature`, `ieee`, `minimal-mono`, `handdrawn-paper` · README: `github-light`, `github-dark`, `stripe-clean`, `vercel-dark`, `blueprint`, `chalkboard` |
+| `system` | `DesignSystemId` | — | Isolated academic design system: `ml-block` \| `systems-blueprint` \| `nature-editorial` (each owns its own layout engine, primitives, plot engine, and deterministic slop enforcer) |
+| `theme` | `ThemeId` | `neurips` | Legacy / README theme when `system` is omitted: `neurips`, `cvpr-vivid`, `nature`, `ieee`, `minimal-mono`, `handdrawn-paper`, `github-light`, `github-dark`, `stripe-clean`, `vercel-dark`, `blueprint`, `chalkboard` |
+| `wireLegend` | `WireLegendItem[]` | — | (`systems-blueprint`) Top horizontal wire-semantics legend strip: `[{ label, style, color, arrow }]` |
+| `tracks` | `DataTrackSpec[]` | — | (`nature-editorial`) Multi-track parallel colored data highways: `[{ id, label, color, role, glyph }]` |
 | `cardStyle` | `CardStyle` | from theme | `soft-tint`, `header-band`, `left-accent`, `editorial`, `sketch`, `glass` |
 | `direction` | `LR \| TB \| RL \| BT` | `LR` | Global ELK layered layout direction |
 | `padding` | `number` | `32` | Outer canvas margin in px (8–120) |
@@ -45,6 +48,19 @@ nodes:
       - Pre-LN + SwiGLU
     tags: [AdaLN]      # Optional monospace chips
     color: "#EBF4FF"   # Optional fill override; also `stroke` and `textColor` (literal CSS colors only)
+    # System-native primitives (used when `system:` is set):
+    kind: default      # op | token-grid | trapezoid | trapezoid-up | strata | table | matrix-patch | vector-strip | drum | ellipsis
+    tokens: ["#F4B083", "#A9D18E"]   # (ml-block) color-coded token array for kind: token-grid
+    dimmed: false                     # (ml-block) dim inactive comparison node/group (opacity 0.32)
+    strata:                           # (systems-blueprint) zero-gap flush-stacked storage/memory tiers
+      - { label: In-memory MVCC, shade: light }
+      - { label: KV storage engine, shade: mid }
+    table:                            # (systems-blueprint) embedded slotted KV/block table grid
+      headers: ["Logical", "Physical", "State"]
+      rows: [["Blk 0", "GPU #4", "Pinned"]]
+    cascade: false                    # (systems-blueprint) 3-layer staggered replica card cascade
+    weight: 48                        # (nature-editorial) proportional compute module scaling (e.g. block count)
+    glyph: matrix                     # (nature-editorial) inline visual glyph: matrix | strip | drum | none
 ```
 
 ### Inline LaTeX Math
@@ -65,6 +81,11 @@ groups:
     style: dashed      # dashed | solid | subtle
     parent: g_outer    # Optional nested parent group
     direction: TB      # Optional inner layout direction (mix LR outer + TB inner for compact 2D cards)
+    repeat: "N ×"      # (ml-block) external side multiplier placed cleanly outside container
+    dimmed: false      # (ml-block) dim inactive comparison column
+    variant: column    # stack | column | zone | enclosure | pool | slab
+    tierBreak: false   # (systems-blueprint) dashed horizontal tier divider
+    cascade: false     # (systems-blueprint) staggered replica enclosure cascade
 ```
 
 ### Edges
@@ -82,6 +103,9 @@ edges:
     fromSide: bottom   # auto | top | bottom | left | right
     toSide: bottom
     arc: 52            # Positive = bow down/right, Negative = bow up/left
+    rail: residual     # (ml-block) left | right | residual | cond side bus routing
+    track: pair        # (nature-editorial) assign edge to a named parallel colored track in `tracks:`
+    recycle: false     # (nature-editorial) route as bottom dashed recycling return rail
 ```
 
 ---

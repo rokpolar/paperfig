@@ -1,5 +1,6 @@
 import { renderPlotBodySvg, renderPlotFrameTextSvg, svgIdPrefix } from './plot';
-import { renderPanelChromeSvg } from './panels';
+import { renderPanelChromeSvg, renderSystemPanelChromeSvg } from './panels';
+import { getDesignSystem } from '../systems';
 export { renderPlotBodySvg } from './plot';
 import {
   CardStyle,
@@ -1410,6 +1411,86 @@ function renderDiagramBodyLayers(
  * Zero <foreignObject>, zero <script>, zero external CSS dependencies.
  */
 export function renderDiagramToSvg(layout: DiagramLayout, opts: RenderOptions = {}): string {
+  // Completely isolated dispatch for the 3 independent design systems (zero legacy theme bleed!)
+  if (layout.system) {
+    const engine = getDesignSystem(layout.system);
+    if (!layout.panels) {
+      return engine.renderSvg(layout, {
+        idPrefix: opts.idPrefix,
+        transparent: opts.transparent,
+        inlineArrowheads: opts.inlineArrowheads,
+        cleanForExport: opts.cleanForExport,
+      });
+    }
+
+    const defaults = engine.panelDefaults;
+    const { width, height } = layout;
+    const bgRect = opts.transparent
+      ? ''
+      : `<rect x="0" y="0" width="${width}" height="${height}" fill="${defaults.background}"/>`;
+    const defsParts: string[] = [];
+    const panelBodies: string[] = [];
+
+    for (const panel of layout.panels.panels) {
+      const subPrefix = `${opts.idPrefix ? `${opts.idPrefix}-` : ''}p${panel.index}`;
+      const subEngine = getDesignSystem(panel.layout.system ?? layout.system);
+      const rendered = subEngine.renderBody(panel.layout, {
+        idPrefix: subPrefix,
+        transparent: true,
+        inlineArrowheads: opts.inlineArrowheads,
+        cleanForExport: opts.cleanForExport,
+      });
+      if (rendered.defs) defsParts.push(rendered.defs);
+      const chrome = renderSystemPanelChromeSvg(
+        panel,
+        layout.panels.frame,
+        layout.panels.labelPosition,
+        defaults,
+        layout.system,
+        opts.cleanForExport ?? true
+      );
+      panelBodies.push(
+        chrome +
+          `<g transform="translate(${fmt(panel.contentX)}, ${fmt(panel.contentY)})">${rendered.body}</g>`
+      );
+    }
+
+    const headerParts: string[] = [];
+    if (layout.spec.title) {
+      headerParts.push(
+        renderRichLineSvg(layout.spec.title, width / 2, 24, {
+          fontSize: 13.5,
+          fontFamily: defaults.fontFamily,
+          fontWeight: 600,
+          fill: defaults.titleColor,
+        })
+      );
+    }
+    const caption =
+      layout.spec.caption && layout.panels.captionY !== undefined
+        ? renderRichLineSvg(layout.spec.caption, width / 2, layout.panels.captionY, {
+            fontSize: 11,
+            fontFamily: defaults.fontFamily,
+            fontWeight: 400,
+            fill: defaults.subtitleColor,
+          })
+        : '';
+
+    return (
+      `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" role="img" aria-label="${escapeXml(
+        parseRichSegments(layout.spec.title ?? `PaperFig ${engine.name}`)
+          .map((seg) => seg.content)
+          .join('')
+      )}">` +
+      (defsParts.length ? `<defs>${defsParts.join('')}</defs>` : '') +
+      bgRect +
+      (headerParts.length ? `<g>${headerParts.join('')}</g>` : '') +
+      panelBodies.join('') +
+      caption +
+      `</svg>`
+    );
+  }
+
   const theme = getTheme(opts.themeOverride ?? layout.spec.theme);
   const cardStyle: CardStyle = opts.cardStyleOverride ?? layout.spec.cardStyle ?? theme.cardStyle;
   const { width, height } = layout;

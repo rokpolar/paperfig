@@ -1,266 +1,230 @@
-# PaperFig Default Taste Profile
+# PaperFig Design Systems & Golden Examples
 
-> Curated default style profile shipped with PaperFig. Edit these rules or examples anytime to match your preferred paper or README aesthetic.
+> PaperFig ships **3 completely independent academic design systems** (`ml-block`, `systems-blueprint`, `nature-editorial`) grounded in 141 real published figures from NeurIPS, ICLR, CVPR, OSDI, SOSP, NSDI, IEEE, *Nature*, and *Science*. Each system owns its own layout engine, primitive renderer, plot engine, and deterministic style enforcer so outputs stay stylistically locked regardless of which AI model authors the YAML.
 
-## Default Aesthetic Rules (Anti-Slop Publication Standard)
+## When to Pick Each System
 
-- **Academic Paper Default Theme**: Prefer `theme: neurips` (muted academic pastel washes, hairline `1.05px` strokes, crisp `rx=4` corners, TikZ Stealth arrowheads, borderless edge labels), or `minimal-mono` / `ieee` / `nature`.
-- **GitHub README Default Theme**: Prefer `theme: github-light` / `github-dark` (`soft-tint` flat whitepaper look — never `left-accent` stripes or SaaS `glass` cards unless explicitly requested).
-- **No AI/SaaS Chrome**: Avoid vertical left-accent bars, Lucide UI icons on paper diagrams, pill-tag clouds (`tags:`), bullet walls (`details:`), and oversized marketing subtitles. Let clean geometry, restrained muted color, and LaTeX typography carry the figure.
-- **Flow Orientation**: Prefer `direction: LR` (horizontal left-to-right) with `group.direction: TB` for parallel sub-modules.
-- **Abstraction Density**: Default to **`minimal`** (concise 2–4 word `label` + short `sublabel` or `$LaTeX$` expression). Only add `details:`/`tags:` when the user explicitly requests a detailed spec sheet.
-- **Container Grouping (Quiet Regions)**: Use 1–3 subtle hairline `groups` (`style: solid` or `dashed`, neutral/muted role) with quiet titles — avoid loud colored group pill badges.
+| System | Target Venues | Signature Visual Grammar |
+| --- | --- | --- |
+| `ml-block` | NeurIPS, ICLR, ICML, CVPR, ICCV | Locked-width vertical stacks (`BT`), borderless pastel pills, `#F4F5F8` zones, external `N ×` multiplier, left residual rails, right conditioning bus, `token-grid`/`op`/`trapezoid`, Seaborn `darkgrid` plots |
+| `systems-blueprint` | OSDI, SOSP, NSDI, FAST, IEEE TC/TPAMI | Sharp `0px` black-ink containment enclosures, zero-gap `strata`, slotted `table`, `cascade`/`...` replicas, strict 90° bus wires, circled `①②③` steps, top `wireLegend`, bottom `(a)/(b)` labels, 45° hatched B&W plots |
+| `nature-editorial` | *Nature*, *Nature Methods*, *Science* | Helvetica exclusively, proportional `weight:` modules, `0.7px` sharp hairlines on `#F8F9FA`, multi-track colored data highways, bottom dashed `recycle:` loop, inline `drum`/`matrix`/`strip` glyphs, frameless bold `a`/`b`/`c`, gridless plots + capless whiskers + `***` significance brackets |
 
-## Summary Profile
+---
 
-| Dimension | Default Preference |
-| --- | --- |
-| Paper Theme | `neurips` |
-| README Theme | `github-light` |
-| Flow Direction | `LR` |
-| Abstraction Density | `balanced` |
-| Grouping Style | `balanced` |
-| Math / Formulas | `balanced` |
-| Skip / Feedback Arcs | `balanced` |
-
-## Golden Reference Examples (Match This Visual Craft)
-
-### Example 1: Draft-and-Verify Speculative Decoding (PAPER)
-*Prompt*: Draw a Speculative Decoding inference diagram showing a fast small Draft Model proposing K tokens, parallel verification by the large Target LLM, rejection sampling gate, and KV-cache rollback.
+## Golden Example 1 — `system: ml-block` (DiT / Transformer Block Stack)
 
 ```yaml
-title: Draft-and-Verify Speculative Decoding
-theme: neurips
-direction: LR
-spacing:
-  node: 26
-  layer: 54
-  group: 18
-
-nodes:
-  - id: pref
-    label: Context $x_{1:t}$
-    shape: pill
-    role: input
-  - id: small
-    label: Draft LLM $q_\phi$
-    sublabel: Autoregressive $K$
-    shape: box
-    role: encoder
-  - id: big
-    label: Target LLM $p_\theta$
-    sublabel: Parallel Scoring
-    shape: stack
-    role: attention
-  - id: samp
-    label: Rejection Sampler
-    sublabel: Exact $p_\theta$ Dist.
-    shape: diamond
-    role: accent
-  - id: kv
-    label: Shared KV Cache
-    sublabel: Truncate on Reject
-    shape: cylinder
-    role: memory
-  - id: tok
-    label: Next Prefix
-    shape: pill
-    role: output
-
-edges:
-  - {from: pref, to: small}
-  - {from: small, to: big, label: '$K$ Drafts'}
-  - {from: big, to: samp}
-  - {from: samp, to: tok, label: Accepted}
-  - {from: samp, to: kv, style: dashed, label: Sync}
-```
-
-### Example 2: Sparse MoE Layer (PAPER)
-*Prompt*: Draw a Sparse Mixture-of-Experts (MoE) Transformer layer for a NeurIPS paper showing input tokens, top-k router gating, parallel expert FFNs, weighted combination, and residual connection.
-
-```yaml
-title: Sparse MoE Layer
-theme: neurips
-direction: LR
-spacing:
-  node: 24
-  layer: 48
-  group: 18
-
+system: ml-block
+widthMode: neurips-text
+direction: BT
 groups:
-  - id: g_experts
-    label: Parallel Experts
-    badge: Top-2
-    role: attention
-    style: dashed
-
+  - id: main_blk
+    label: DiT Block with adaLN-Zero
+    repeat: "N ×"
+    variant: column
+  - id: alt_blk
+    label: Cross-Attention Baseline
+    variant: column
+    dimmed: true
 nodes:
-  - id: x
-    label: Input $x$
-    shape: pill
+  - id: patch_in
+    label: Input Tokens
+    kind: token-grid
+    tokens: ["#F4B083", "#A9D18E", "#9DC3E6", "#C6DBFE", "#C55A11"]
     role: input
-  - id: gate
-    label: Router
-    shape: diamond
-    role: accent
-  - id: e1
-    label: Expert 1
-    shape: rounded
+    group: main_blk
+  - id: ln1
+    label: Layer Norm
     role: encoder
-    group: g_experts
-  - id: e2
-    label: Expert 2
-    shape: rounded
+    group: main_blk
+  - id: scale1
+    label: Scale, Shift
     role: encoder
-    group: g_experts
-  - id: en
-    label: Expert $N$
-    shape: rounded
-    role: freeze
-    dashed: true
-    group: g_experts
-  - id: mix
-    label: '$\sum$'
-    shape: circle
+    group: main_blk
+  - id: mhsa
+    label: Multi-Head Self-Attention
+    role: attention
+    group: main_blk
+  - id: add1
+    label: "+"
+    kind: op
     role: neutral
-  - id: y
-    label: Output $y$
-    shape: pill
-    role: output
-
-edges:
-  - {from: x, to: gate}
-  - {from: gate, to: e1, label: '$g_1$'}
-  - {from: gate, to: e2, label: '$g_2$'}
-  - {from: gate, to: en, style: dotted}
-  - {from: e1, to: mix}
-  - {from: e2, to: mix}
-  - {from: en, to: mix, style: dotted}
-  - {from: mix, to: y}
-  - from: x
-    to: mix
-    label: Residual
-    style: dashed
-    curve: curved
-    fromSide: bottom
-    toSide: bottom
-    arc: 56
-```
-
-### Example 3: Local-First CRDT Sync Engine (README)
-*Prompt*: Draw a GitHub README diagram for a local-first collaborative app using CRDTs, IndexedDB offline storage, WebSocket sync relay, and conflict-free merge across devices.
-
-```yaml
-title: Local-First CRDT Sync Engine
-theme: blueprint
-direction: LR
-spacing:
-  node: 26
-  layer: 54
-  group: 18
-
-groups:
-  - id: g_client
-    label: Browser / Desktop Client
-    badge: Offline-First
+    group: main_blk
+  - id: ln2
+    label: Layer Norm
     role: encoder
-    style: dashed
-
-nodes:
-  - id: ui
-    label: Reactive UI
-    sublabel: 0ms Local Writes
-    shape: pill
-    role: input
-    group: g_client
-  - id: crdt
-    label: CRDT Document
-    sublabel: Automerge / Yjs
-    shape: rounded
-    role: encoder
-    group: g_client
-  - id: idb
-    label: IndexedDB
-    sublabel: Local Persistence
-    shape: cylinder
+    group: main_blk
+  - id: mlp
+    label: Pointwise Feedforward
+    role: decoder
+    group: main_blk
+  - id: add2
+    label: "+"
+    kind: op
+    role: neutral
+    group: main_blk
+  - id: cond
+    label: Conditioning
+    sublabel: '$t, y$'
     role: memory
-    group: g_client
-  - id: relay
-    label: WebSocket Relay
-    sublabel: Delta Broadcast
-    shape: diamond
+    group: main_blk
+  - id: cond_mlp
+    label: MLP
+    role: encoder
+    group: main_blk
+  - id: b_in
+    label: Input Tokens
+    role: input
+    group: alt_blk
+  - id: b_ln
+    label: Layer Norm
+    role: encoder
+    group: alt_blk
+  - id: b_sa
+    label: Self-Attention
     role: attention
-  - id: peer
-    label: Peer Devices
-    sublabel: Conflict-Free Merge
-    shape: stack
-    role: output
-
+    group: alt_blk
+  - id: b_ffn
+    label: Feedforward
+    role: decoder
+    group: alt_blk
 edges:
-  - {from: ui, to: crdt, arrow: both, label: Mutate}
-  - {from: crdt, to: idb, arrow: both, style: dashed, label: Persist}
-  - {from: crdt, to: relay, arrow: both, label: Deltas}
-  - {from: relay, to: peer, arrow: both, label: Sync}
+  - { from: patch_in, to: ln1 }
+  - { from: ln1, to: scale1 }
+  - { from: scale1, to: mhsa }
+  - { from: mhsa, to: add1 }
+  - { from: patch_in, to: add1, rail: residual }
+  - { from: add1, to: ln2 }
+  - { from: ln2, to: mlp }
+  - { from: mlp, to: add2 }
+  - { from: add1, to: add2, rail: residual }
+  - { from: cond, to: cond_mlp }
+  - { from: cond_mlp, to: scale1, rail: cond, label: '$\gamma_1, \beta_1$' }
+  - { from: cond_mlp, to: mlp, rail: cond, label: '$\alpha_2$' }
+  - { from: b_in, to: b_ln1 }
+  - { from: b_ln1, to: b_sa }
+  - { from: b_sa, to: b_ffn }
 ```
 
-### Example 4: Multi-Agent Coding Swarm (README)
-*Prompt*: Draw a GitHub README architecture for a multi-agent coding swarm with a Coordinator, shared task board, isolated Git worktree workers (Coder, Reviewer, Tester), and final PR merger.
+---
+
+## Golden Example 2 — `system: systems-blueprint` (vLLM / MetaDB Distributed Serving)
 
 ```yaml
-title: Multi-Agent Coding Swarm
-subtitle: Parallel Git worktrees coordinated via shared message board
-theme: github-light
+system: systems-blueprint
+widthMode: double-col
 direction: LR
-spacing:
-  node: 24
-  layer: 54
-  group: 18
-
+wireLegend:
+  - { label: Control RPC, style: dashed, color: "#4A7EC7" }
+  - { label: KV Block Transfer, style: solid, color: "#000000" }
 groups:
-  - id: g_swarm
-    label: Isolated Worktree Agents
-    badge: Parallel
+  - id: ctrl
+    label: Control Plane
     role: decoder
-    style: dashed
-
-nodes:
-  - id: goal
-    label: Issue / Spec
-    shape: pill
-    role: input
-  - id: coord
-    label: Coordinator
-    sublabel: Plan & Dispatch
-    shape: rounded
-    role: attention
-  - id: coder
-    label: Coder Agents
-    sublabel: Branch Worktrees
-    shape: stack
+    style: solid
+    variant: enclosure
+  - id: w0
+    label: Worker Node 0
     role: encoder
-    group: g_swarm
-  - id: rev
-    label: Reviewer Agent
-    sublabel: Diff Audit
-    shape: rounded
-    role: accent
-    group: g_swarm
-  - id: test
-    label: Verifier Agent
-    sublabel: Build + Test
-    shape: rounded
+    style: solid
+    variant: enclosure
+  - id: wN
+    label: Worker Node N - 1
+    role: encoder
+    style: solid
+    variant: enclosure
+    cascade: true
+nodes:
+  - id: sched
+    label: Global Scheduler
     role: decoder
-    group: g_swarm
-  - id: pr
-    label: Merged PR
-    shape: pill
-    role: output
-
+    group: ctrl
+  - id: kv_mgr
+    label: KV Cache Manager
+    kind: table
+    table:
+      headers: ["Logical", "Physical", "State"]
+      rows:
+        - ["Blk 0", "GPU #4", "Pinned"]
+        - ["Blk 1", "GPU #7", "Active"]
+    role: neutral
+    group: ctrl
+  - id: cache0
+    label: Cache Engine
+    group: w0
+  - id: shard0
+    label: Model Shard 0
+    group: w0
+  - id: store0
+    label: Local Storage Stack
+    kind: strata
+    strata:
+      - { label: In-memory MVCC, shade: light }
+      - { label: KV storage engine, shade: mid }
+    group: w0
+  - id: dots
+    label: "..."
+    kind: ellipsis
+  - id: cacheN
+    label: Cache Engine
+    group: wN
+  - id: shardN
+    label: Model Shard N - 1
+    group: wN
 edges:
-  - {from: goal, to: coord}
-  - {from: coord, to: coder, label: Tasks}
-  - {from: coder, to: rev, label: Diff}
-  - {from: coder, to: test, label: Branch}
-  - {from: rev, to: pr}
-  - {from: test, to: pr, label: Green CI}
+  - { from: sched, to: kv_mgr, step: 1 }
+  - { from: sched, to: w0, step: 2, style: dashed, role: encoder }
+  - { from: kv_mgr, to: w0, step: 3 }
+  - { from: kv_mgr, to: wN, step: 4 }
+```
+
+---
+
+## Golden Example 3 — `system: nature-editorial` (AlphaFold-3 Multi-Track Pipeline + Significance Plot)
+
+```yaml
+system: nature-editorial
+widthMode: nature-double
+panelLayout:
+  columns: 1
+  gap: 28
+panels:
+  - id: pipeline
+    title: End-to-end biomolecular structure prediction architecture
+    direction: LR
+    tracks:
+      - { id: inputs, label: Inputs, color: "#123693", glyph: strip }
+      - { id: pair, label: Pair, color: "#0072B2", glyph: matrix }
+      - { id: single, label: Single, color: "#E69F00", glyph: strip }
+    nodes:
+      - { id: search, label: Genetic search, kind: drum, role: input }
+      - { id: embed, label: Input embedder, sublabel: "3 blocks", weight: 3 }
+      - { id: msa, label: MSA module, sublabel: "4 blocks", weight: 4, glyph: matrix, role: encoder }
+      - { id: pairformer, label: Pairformer, sublabel: "48 blocks", weight: 48, role: attention }
+      - { id: diff, label: Diffusion module, sublabel: "3 + 24 + 3 blocks", weight: 30, role: decoder }
+      - { id: conf, label: Confidence module, sublabel: "4 blocks", weight: 4, role: output }
+    edges:
+      - { from: search, to: embed, track: inputs }
+      - { from: embed, to: msa, track: pair }
+      - { from: msa, to: pairformer, track: pair }
+      - { from: pairformer, to: diff, track: single }
+      - { from: diff, to: conf, track: inputs }
+      - { from: pairformer, to: msa, recycle: true, label: Recycling }
+  - id: benchmark
+    title: Complex structure prediction accuracy across benchmarks
+    plot:
+      kind: bar
+      width: 520
+      height: 240
+      yLabel: Success (%)
+      yDomain: [0, 100]
+      showValues: false
+      bars:
+        - { label: "AF3\n2019 cut-off", value: 76.4, error: 4.1, role: accent, highlight: true }
+        - { label: "AutoDock\nVina", value: 52.3, error: 4.8, role: neutral }
+        - { label: "RoseTTAFold\nAll-Atom", value: 42.0, error: 4.5, role: neutral }
+      significance:
+        - { from: "AF3\n2019 cut-off", to: "AutoDock\nVina", label: "***" }
+        - { from: "AutoDock\nVina", to: "RoseTTAFold\nAll-Atom", label: "**" }
 ```

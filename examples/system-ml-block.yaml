@@ -1,0 +1,125 @@
+system: ml-block
+widthMode: neurips-text
+panelLayout:
+  columns: 2
+  gap: 28
+panels:
+  - id: arch
+    title: DiT-style Adaptive Block Stack
+    direction: BT
+    groups:
+      - id: main_blk
+        label: DiT Block with adaLN-Zero
+        repeat: "N ×"
+        variant: column
+      - id: alt_blk
+        label: Cross-Attention Baseline
+        variant: column
+        dimmed: true
+    nodes:
+      - id: patch_in
+        label: Input Tokens
+        kind: token-grid
+        tokens: ["#F4B083", "#A9D18E", "#9DC3E6", "#C6DBFE", "#C55A11"]
+        role: input
+        group: main_blk
+      - id: ln1
+        label: Layer Norm
+        role: encoder
+        group: main_blk
+      - id: scale1
+        label: Scale, Shift
+        role: encoder
+        group: main_blk
+      - id: mhsa
+        label: Multi-Head Self-Attention
+        role: attention
+        group: main_blk
+      - id: add1
+        label: "+"
+        kind: op
+        role: neutral
+        group: main_blk
+      - id: ln2
+        label: Layer Norm
+        role: encoder
+        group: main_blk
+      - id: mlp
+        label: Pointwise Feedforward
+        role: decoder
+        group: main_blk
+      - id: add2
+        label: "+"
+        kind: op
+        role: neutral
+        group: main_blk
+      - id: cond
+        label: Conditioning
+        sublabel: "$t, y$"
+        role: memory
+        group: main_blk
+      - id: cond_mlp
+        label: MLP
+        role: encoder
+        group: main_blk
+      - id: b_in
+        label: Input Tokens
+        role: input
+        group: alt_blk
+      - id: b_ln1
+        label: Layer Norm
+        role: encoder
+        group: alt_blk
+      - id: b_sa
+        label: Self-Attention
+        role: attention
+        group: alt_blk
+      - id: b_ca
+        label: Cross-Attention
+        role: loss
+        group: alt_blk
+      - id: b_ffn
+        label: Feedforward
+        role: decoder
+        group: alt_blk
+    edges:
+      - { from: patch_in, to: ln1 }
+      - { from: ln1, to: scale1 }
+      - { from: scale1, to: mhsa }
+      - { from: mhsa, to: add1 }
+      - { from: patch_in, to: add1, rail: residual }
+      - { from: add1, to: ln2 }
+      - { from: ln2, to: mlp }
+      - { from: mlp, to: add2 }
+      - { from: add1, to: add2, rail: residual }
+      - { from: cond, to: cond_mlp }
+      - { from: cond_mlp, to: scale1, rail: cond, label: "$\\gamma_1, \\beta_1$" }
+      - { from: cond_mlp, to: mlp, rail: cond, label: "$\\alpha_2$" }
+      - { from: b_in, to: b_ln1 }
+      - { from: b_ln1, to: b_sa }
+      - { from: b_sa, to: b_ca }
+      - { from: b_ca, to: b_ffn }
+  - id: scaling
+    title: Compute-Scaling Frontier (FID-50K)
+    plot:
+      kind: line
+      width: 340
+      height: 290
+      xLabel: Training Compute (Gflops)
+      yLabel: ImageNet FID-50K
+      xScale: log
+      grid: true
+      legend: inside-tr
+      series:
+        - name: Cross-Attention
+          points:
+            - { x: 20, y: 19.4 }
+            - { x: 60, y: 11.8 }
+            - { x: 180, y: 6.4 }
+            - { x: 500, y: 3.9 }
+        - name: adaLN-Zero (Ours)
+          points:
+            - { x: 20, y: 14.2 }
+            - { x: 60, y: 7.9 }
+            - { x: 180, y: 3.8 }
+            - { x: 500, y: 2.27, highlight: true, label: "2.27" }

@@ -1,59 +1,49 @@
 ---
 name: paperfig
-description: Generate publication-grade academic paper figures (architecture diagrams, native scientific plots, and multi-panel (a)/(b)/(c) composites) and GitHub README visuals as 100% pure native SVG and true vector PDF using PaperFig YAML DSL with deterministic zero-overlap verification. Use when asked to draw model architectures, ML pipelines, ablation/scaling plots, composite NeurIPS/Nature figures, or GitHub README diagrams.
+description: Generate publication-grade academic paper figures across 3 completely independent, provider-invariant design systems (ml-block, systems-blueprint, nature-editorial) plus GitHub README visuals as 100% pure native SVG and true vector PDF with deterministic zero-overlap verification. Use when asked to draw ML architectures, systems/hardware schematics, Nature/Science editorial pipelines, scientific plots, multi-panel composites, or GitHub README diagrams.
 ---
 
 # PaperFig — Academic Paper & GitHub README Figure Skill
 
-Generate crisp, zero-overlap, **100% pure native SVG** and **true vector PDF** figures (with real vector LaTeX math, native scientific plots, multi-panel `(a)/(b)/(c)` composition, and zero `<foreignObject>`) via the `paperfig` CLI.
+Generate crisp, zero-overlap, **100% pure native SVG** and **true vector PDF** figures (with real vector LaTeX math, native scientific plots, multi-panel composition, and zero `<foreignObject>`) via the `paperfig` CLI.
 
 ## Required Reading Before Drafting
 
-1. Read [`taste-profile.md`](./taste-profile.md) in this skill directory for default aesthetic rules and golden YAML reference examples.
-2. Refer to [`references/dsl-reference.md`](./references/dsl-reference.md) for the exact YAML schema across all 3 modes (`nodes`, `plot`, `panels`), 12 themes, 6 card chrome styles, 18 built-in SVG icons, PDF column width presets, and inline `$LaTeX$` quoting rules.
+1. Read [`taste-profile.md`](./taste-profile.md) in this skill directory for the 3 independent design systems and golden YAML examples.
+2. Refer to [`references/dsl-reference.md`](./references/dsl-reference.md) for the full YAML schema across `nodes`, `plot`, `panels`, PDF width presets, and `$LaTeX$` quoting rules.
 
 ## Workflow (Follow Strictly)
 
-### Step 1 — Pick Target Mode, Composition & Style
-- **Choose Figure Mode**:
-  - **Architecture / Pipeline (`nodes:` + `groups:` + `edges:`)**: Model blocks, systems, workflows.
-  - **Scientific Plot (`plot:`)**: `bar`, `grouped-bar`, `line` (with confidence bands & log scale), or `scatter` (Pareto frontiers) sharing all 12 themes & inline `$LaTeX$`.
-  - **Multi-Panel Composite (`panels:` + `panelLayout:`)**: Combine `(a)` architecture + `(b)` ablation bar chart + `(c)` scaling/Pareto curve in a single aligned grid (use `colSpan: 2` for a full-width top architecture panel and omit `plot.width` so plots auto-fill their columns cleanly!).
-- **Academic Paper Mode — Choose the Exact Venue Grammar** (each theme encodes real published structural rules, not just color swaps):
-  - `neurips` (**NeurIPS / ICLR / ICML** — grounded in DiT, Mamba, VAR, DPO): borderless flat pastel washes on neutral light-gray regions, crisp black arrows, frameless multi-panel grids, Seaborn Deep plot palette, sharp `rx=0` bars.
-  - `cvpr-vivid` (**CVPR / ICCV / ECCV** — grounded in VGGT, SAM, ControlNet, Grounding DINO): matched-hue `1.6px` crisp strokes, dashed rounded stage boxes, 4-spine boxed plots.
-  - `nature` (**Nature Portfolio** — grounded in official Nature guide + AlphaFold 3, GNoME, scGPT): Helvetica sans-serif, sharp `rx=0` `0.75px` hairline boxes, **frameless bold lowercase `a`, `b`, `c`** (no parens!), gridless opaque NPG bars, capless error whiskers, frameless legends.
-  - `ieee` (**IEEE TPAMI / TC & SOSP / OSDI** — grounded in official IEEE guide + vLLM, IEEE TC/TPAMI): STIX serif, sharp 90° schematics, title-breaks-top-border frames, **centered `(a)/(b)` captions below panels**, 4-spine dashed-grid plots, true SVG hatched B&W print bars, hollow+filled markers, optional circled `step:` edge numbers.
-  - `minimal-mono` (**MIT Press / MetaDB / Tufte**): pure monochrome (crimson strictly on `loss`), open top-rule section headers (no box cages), sharp 90° hairlines, open chevron (`>`) arrows, hatched B&W plots.
-  - Export directly to vector PDF with exact venue column presets: `--width single-col` (3.25 in), `nature-single` (89 mm), `neurips-text` (5.5 in), `double-col` (6.75 in), `nature-double` (183 mm).
-- **GitHub README Mode** (repository / docs):
-  - Themes: `github-light` / `github-dark` (dual `<picture>`), `stripe-clean` (`left-accent`), `vercel-dark` (`glass`), `blueprint` (engineering grid), `chalkboard` (dark sketch).
-  - Prefer `--readme-dual` so Light and Dark SVGs switch automatically via `<picture>`.
+### Step 1 — Choose ONE of the 3 Isolated Academic Design Systems (`system:`)
+Each academic design system has its **own dedicated layout engine, visual primitives, plot renderer, and deterministic style enforcer** (zero cross-interference between systems, and identical visual style regardless of which AI model/provider writes the YAML):
 
-### Step 2 — Author Compact 2D PaperFig YAML
-Write a `.yaml` source file (e.g., `docs/diagrams/architecture.yaml` or `figures/fig1.yaml`):
-- **Anti-Slop Publication Rules (CRITICAL — Make It Look Like TikZ / Illustrator, NOT an AI SaaS Dashboard!)**:
-  - **NEVER use `cardStyle: left-accent`, `glass`, or `header-band` for academic papers or clean technical diagrams** — vertical left color bars and glowing SaaS cards look like generic AI slop. Stick to the default flat hairline **`soft-tint`** chrome (`neurips`, `nature`, `ieee`, `minimal-mono`, `github-light`, `github-dark`).
-  - **Do NOT put UI icons (`icon:`) on academic paper figures** — real NeurIPS / CVPR / OSDI / Nature figures use crisp geometry (`rounded`, `box`, `stack`, `tensor`, `cylinder`, `diamond`, `circle`) and math (`$Q, K, V$`, `$\oplus$`), not app icons.
-  - **Default to `minimal` text density**: Concise 2–4 word `label` + optional short `sublabel` (or math formula). **Omit `details:` bullet walls and `tags:` pill clouds** unless the user explicitly asks for a dense engineering spec sheet.
-  - **Skip marketing `title`/`subtitle` banners on standalone paper figures**: Real LaTeX papers carry the title in `\caption{...}` below the figure.
-  - **Avoid skinny 6–7 column horizontal noodles!** Target ~**1.6:1 – 2.8:1** aspect ratio by organizing outer macro-stages horizontally (`direction: LR`, 3–4 groups) and stacking internal steps vertically inside each group (`group.direction: TB`).
-- Wrap strings containing LaTeX backslashes in **single quotes** (e.g., `'$\mathrm{Softmax}(QK^\top/\sqrt{d_k})V$'`) so YAML preserves backslashes verbatim.
-- Use semantic `role` values (`input`, `encoder`, `attention`, `decoder`, `output`, `loss`, `memory`, `freeze`, `accent`, `neutral`) rather than raw hex colors.
-- For residual skip connections, gradient flows, or retry loops, use:
-  ```yaml
-  - from: src
-    to: dst
-    label: Residual
-    style: dashed
-    curve: curved
-    fromSide: bottom   # use top + negative arc if both nodes sit on the top row
-    toSide: bottom
-    arc: 52
-  ```
+1. **`system: ml-block`** — **Deep Learning Architecture Block Diagram** *(NeurIPS / ICLR / CVPR: DiT, Transformer, VGGT, DeepSeek-V3, SD3)*
+   - **Layout**: Locked-width vertical layer stacks (`direction: BT` or `TB`), multi-column variant comparisons (`dimmed: true`), external `repeat: "N ×"` side multiplier, tight left orthogonal residual bypasses (`rail: residual`), right conditioning bus (`rail: cond`).
+   - **Native Primitives**: Borderless flat pastel rounded pills, `kind: op` (`+`, `×`, `⊕`, `⊗`), `kind: token-grid` (`tokens: ["#F4B083", ...]`), `kind: trapezoid` / `trapezoid-up`, Seaborn `darkgrid` empirical plots.
+   - **PDF Preset**: `widthMode: neurips-text` (5.5 in) or `double-col`.
+
+2. **`system: systems-blueprint`** — **Systems & Hardware Schematic Blueprint** *(OSDI / SOSP / NSDI / IEEE: vLLM, MetaDB, Mooncake, FlashInfer, IEEE TC/TPAMI)*
+   - **Layout**: Containment-first nested hardware/runtime enclosures (`variant: enclosure`), horizontal tier breaks (`tierBreak: true`), strict 90° orthogonal bus wiring, top `wireLegend:` semantics strip, bottom-centered `(a)/(b)` subfigures.
+   - **Native Primitives**: Sharp `0px` black-ink boxes, `kind: strata` (`strata: [{ label, shade }]` flush zero-gap storage tiers), `kind: table` (`table: { headers, rows }` slotted KV/block tables), `kind: ellipsis` (`...`), `cascade: true` replica stacks, circled `step: 1..N` edge badges, 4-spine dashed-grid & 45° white-hatched print-safe bar plots.
+   - **PDF Preset**: `widthMode: double-col` (6.75 in) or `single-col` (3.25 in).
+
+3. **`system: nature-editorial`** — **Editorial Scientific Infographic** *(Nature Portfolio / Science: AlphaFold 2 & 3, MatterGen, GNoME, scGPT)*
+   - **Layout**: Proportional-weight horizontal pipelines (`weight: 48` scales compute-heavy modules larger than `weight: 3`), multi-track parallel colored data highways (`tracks:` + `edge.track`), bottom dashed recycling loops (`recycle: true`), frameless bold lowercase **`a`, `b`, `c`** (no parens!) in Helvetica on generous `#FFFFFF` whitespace.
+   - **Native Primitives**: `0.7px` sharp `rx=0` hairlines on ultra-pale `#F8F9FA` fills, `kind: drum` (database cylinder), `glyph: matrix` (4×4 pair matrix), `glyph: strip` (1D masked token strip), gridless open L-axis plots with borderless opaque Okabe-Ito/NPG bars, capless vertical error whiskers, frameless legends, and statistical significance brackets (`significance: [{ from, to, label: "***" }]`).
+   - **PDF Preset**: `widthMode: nature-double` (183 mm) or `nature-single` (89 mm).
+
+> **GitHub README Mode** (non-paper repository visuals): Omit `system:` and use `theme: github-light` / `github-dark` with `--readme-dual` so Light/Dark SVGs switch automatically via `<picture>`.
+
+### Step 2 — Author Clean, Concise YAML
+- **Provider-Invariant Anti-Slop Rules** (also enforced deterministically by each system's compiler!):
+  - **NEVER** add `cardStyle: left-accent`, `glass`, `icon:`, `tags:`, corner `badge:` pills, or marketing `subtitle` banners to academic figures.
+  - Keep labels concise (`2–4` words + optional short `sublabel` or `$LaTeX$` formula); omit multi-bullet `details:` walls.
+  - Omit figure-level `title:` on standalone paper figures (LaTeX `\caption{...}` carries the title).
+  - Wrap strings with LaTeX backslashes in **single quotes** (e.g., `'$\gamma_1, \beta_1$'`).
+  - Use semantic `role` (`input`, `encoder`, `attention`, `decoder`, `output`, `loss`, `memory`, `freeze`, `accent`, `neutral`) rather than raw hex colors.
 
 ### Step 3 — Mandatory Self-Verification Loop (`paperfig check`)
-Always run the deterministic verifier before finalizing (works on diagrams, plots, and multi-panel composites):
+Always run the deterministic collision + style-contract verifier before building:
 
 ```bash
 paperfig check <figure.yaml> --json
@@ -62,25 +52,26 @@ paperfig check <figure.yaml> --json
 Verify:
 - `"ok": true`
 - `"warnings": []`
-- `"collisions.totalIssues": 0` (zero overlaps, detached edges, or clipped labels across all panels)
+- `"styleAudit.violations": []`
+- `"collisions.totalIssues": 0`
 - Aim for `"score" >= 85`.
 
-If `"ok"` is `false`, inspect the exact collision entries, adjust `fromSide`/`toSide`/`arc`, grouping, legend placement, or spacing, and re-run `paperfig check` until `"ok": true`.
+If `"ok"` is `false`, inspect the exact collision or `styleAudit.violations` entries, fix the YAML, and re-run `paperfig check` until `"ok": true`.
 
 ### Step 4 — Build Final Assets
-- **Academic Paper — True Vector PDF + LaTeX `\begin{figure}` snippet**:
-  ```bash
-  paperfig build <figure.yaml> --theme neurips --out figures/fig1.pdf --width double-col --latex
-  ```
-- **Academic Paper — Pure Native SVG**:
-  ```bash
-  paperfig build <figure.yaml> --theme neurips --out figures/fig1.svg --latex
-  ```
-- **GitHub README — Light + Dark Dual SVG + `<picture>` Markdown**:
-  ```bash
-  paperfig build <figure.yaml> --readme-dual --out docs/assets
-  ```
-- **Custom Theme / Card Chrome Override**:
-  ```bash
-  paperfig build <figure.yaml> --theme stripe-clean --style left-accent --out docs/assets/arch.svg
-  ```
+```bash
+# Academic paper vector PDF + LaTeX snippet
+paperfig build <figure.yaml> --out figures/fig1.pdf --latex
+
+# Pure native SVG (zero foreignObject)
+paperfig build <figure.yaml> --out figures/fig1.svg
+
+# Override design system from CLI
+paperfig build <figure.yaml> --system ml-block --out figures/fig1.svg
+
+# List available isolated design systems
+paperfig systems
+
+# GitHub README dual light/dark SVGs + <picture> Markdown
+paperfig build <figure.yaml> --readme-dual --out docs/assets
+```
