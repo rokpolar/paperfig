@@ -7,7 +7,9 @@
 - **Academic Paper Default Theme**: Prefer `theme: neurips`.
 - **GitHub README Default Theme**: Prefer `theme: github-light` for previews (and export `--readme-dual` for GitHub Light+Dark `<picture>`).
 - **Flow Orientation**: Prefer `direction: LR` (horizontal left-to-right) unless the layout clearly requires the opposite.
-- **Abstraction Density (Balanced)**: Aim for 6–10 well-scoped modules with concise titles and meaningful `sublabel` specs only where they add signal.
+- **Abstraction Density (Two First-Class Modes)**:
+  - **`minimal` (Default for papers & clean README hero figures)**: 5–9 nodes with concise 2–4 word `label`, optional short `sublabel`, crisp `icon`, and distinct shapes (`pill`, `stack`, `rounded`) — **no `details` bullets or `tags` chips**.
+  - **`detailed` (For deep technical/protocol spec diagrams)**: Include 2–3 concise `details` bullets and 2–3 monospace `tags` chips inside `left-accent` / `header-band` cards when the user asks for implementation-level specs.
 - **Container Grouping (Selective)**: Use 1–2 lightweight `groups` to clarify logical boundaries without deep visual nesting.
 
 ## Summary Profile

@@ -28,8 +28,11 @@ Generate crisp, zero-overlap, **100% pure native SVG** and **true vector PDF** f
 
 ### Step 2 — Author Compact 2D PaperFig YAML
 Write a `.yaml` source file (e.g., `docs/diagrams/architecture.yaml` or `figures/fig1.yaml`):
-- **Avoid skinny 6–7 column horizontal noodles!** Target ~**1.6:1 – 2.5:1** aspect ratio (~1050–1450px wide) by organizing outer macro-stages horizontally (`direction: LR`, 3–4 groups) and stacking internal steps vertically inside each group (`group.direction: TB`).
-- **Pack real technical detail inside cards**: Use `details: [...]` (2–3 concise bullet specs/protocols/formulas), `tags: [...]` (2–3 monospace chips like `[REST, SSE, WS]`), and optional `icon:` (`cpu`, `brain`, `database`, `shield`, `wifi`, `usb`, `server`, etc.).
+- **Choose Text Density (Match the Audience!)**:
+  - **`minimal` (default for papers, hero overviews & clean READMEs)**: Short 2–4 word `label`, optional 2–4 word `sublabel`, crisp `icon`, distinct shapes (`pill`, `stack`, `rounded`, `diamond`). **Omit `details` and `tags`** so the architecture is readable in 2 seconds.
+  - **`detailed` (when asked for deep engineering specs / protocol docs)**: Add 2–3 concise `details: [...]` bullets and 2–3 monospace `tags: [...]` chips (e.g. `[REST, SSE, WS]`) with `cardStyle: left-accent` or `header-band`.
+  - If the user's intent is ambiguous between overview and deep spec, prefer **`minimal`** first (or offer both minimal + detailed variants).
+- **Avoid skinny 6–7 column horizontal noodles!** Target ~**1.6:1 – 2.5:1** aspect ratio (~950–1450px wide) by organizing outer macro-stages horizontally (`direction: LR`, 3–4 groups) and stacking internal steps vertically inside each group (`group.direction: TB`).
 - Wrap strings containing LaTeX backslashes in **single quotes** (e.g., `'$\mathrm{Softmax}(QK^\top/\sqrt{d_k})V$'`) so YAML preserves backslashes verbatim.
 - Use semantic `role` values (`input`, `encoder`, `attention`, `decoder`, `output`, `loss`, `memory`, `freeze`, `accent`, `neutral`) rather than raw hex colors.
 - For residual skip connections, gradient flows, or retry loops, use:
