@@ -1,7 +1,6 @@
 title: Distributed Speculative Serving Engine
 subtitle: Dual-mode GitHub README overview pairing 2D runtime architecture with P99 latency scaling
 theme: github-dark
-cardStyle: left-accent
 padding: 26
 
 panelLayout:

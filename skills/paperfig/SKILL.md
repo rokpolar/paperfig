@@ -28,11 +28,12 @@ Generate crisp, zero-overlap, **100% pure native SVG** and **true vector PDF** f
 
 ### Step 2 — Author Compact 2D PaperFig YAML
 Write a `.yaml` source file (e.g., `docs/diagrams/architecture.yaml` or `figures/fig1.yaml`):
-- **Choose Text Density (Match the Audience!)**:
-  - **`minimal` (default for papers, hero overviews & clean READMEs)**: Short 2–4 word `label`, optional 2–4 word `sublabel`, crisp `icon`, distinct shapes (`pill`, `stack`, `rounded`, `diamond`). **Omit `details` and `tags`** so the architecture is readable in 2 seconds.
-  - **`detailed` (when asked for deep engineering specs / protocol docs)**: Add 2–3 concise `details: [...]` bullets and 2–3 monospace `tags: [...]` chips (e.g. `[REST, SSE, WS]`) with `cardStyle: left-accent` or `header-band`.
-  - If the user's intent is ambiguous between overview and deep spec, prefer **`minimal`** first (or offer both minimal + detailed variants).
-- **Avoid skinny 6–7 column horizontal noodles!** Target ~**1.6:1 – 2.5:1** aspect ratio (~950–1450px wide) by organizing outer macro-stages horizontally (`direction: LR`, 3–4 groups) and stacking internal steps vertically inside each group (`group.direction: TB`).
+- **Anti-Slop Publication Rules (CRITICAL — Make It Look Like TikZ / Illustrator, NOT an AI SaaS Dashboard!)**:
+  - **NEVER use `cardStyle: left-accent`, `glass`, or `header-band` for academic papers or clean technical diagrams** — vertical left color bars and glowing SaaS cards look like generic AI slop. Stick to the default flat hairline **`soft-tint`** chrome (`neurips`, `nature`, `ieee`, `minimal-mono`, `github-light`, `github-dark`).
+  - **Do NOT put UI icons (`icon:`) on academic paper figures** — real NeurIPS / CVPR / OSDI / Nature figures use crisp geometry (`rounded`, `box`, `stack`, `tensor`, `cylinder`, `diamond`, `circle`) and math (`$Q, K, V$`, `$\oplus$`), not app icons.
+  - **Default to `minimal` text density**: Concise 2–4 word `label` + optional short `sublabel` (or math formula). **Omit `details:` bullet walls and `tags:` pill clouds** unless the user explicitly asks for a dense engineering spec sheet.
+  - **Skip marketing `title`/`subtitle` banners on standalone paper figures**: Real LaTeX papers carry the title in `\caption{...}` below the figure.
+  - **Avoid skinny 6–7 column horizontal noodles!** Target ~**1.6:1 – 2.8:1** aspect ratio by organizing outer macro-stages horizontally (`direction: LR`, 3–4 groups) and stacking internal steps vertically inside each group (`group.direction: TB`).
 - Wrap strings containing LaTeX backslashes in **single quotes** (e.g., `'$\mathrm{Softmax}(QK^\top/\sqrt{d_k})V$'`) so YAML preserves backslashes verbatim.
 - Use semantic `role` values (`input`, `encoder`, `attention`, `decoder`, `output`, `loss`, `memory`, `freeze`, `accent`, `neutral`) rather than raw hex colors.
 - For residual skip connections, gradient flows, or retry loops, use:

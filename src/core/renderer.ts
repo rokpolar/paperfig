@@ -149,15 +149,16 @@ function buildMarkerDefs(
     const key = spec.role ?? 'default';
     const color = spec.role ? getRolePalette(theme, spec.role).stroke : theme.edgeColor;
     // Two explicit markers instead of SVG2-only orient="auto-start-reverse"
+    // Sleek TikZ Stealth tapered arrowheads (crisp technical publication look)
     for (const end of spec.arrow === 'both' ? (['end', 'start'] as const) : (['end'] as const)) {
       const id = markerId(theme, key, end, prefix);
       const [refX, d] =
         end === 'end'
-          ? ['8.5', 'M 1 1.5 L 8.8 5 L 1 8.5 z']
-          : ['1.5', 'M 9 1.5 L 1.2 5 L 9 8.5 z'];
+          ? ['8.4', 'M 0.6 1.8 L 9.2 5 L 0.6 8.2 L 2.8 5 z']
+          : ['1.6', 'M 9.4 1.8 L 0.8 5 L 9.4 8.2 L 7.2 5 z'];
       markers.set(
         id,
-        `<marker id="${id}" viewBox="0 0 10 10" refX="${refX}" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">` +
+        `<marker id="${id}" viewBox="0 0 10 10" refX="${refX}" refY="5" markerWidth="6" markerHeight="6" orient="auto">` +
           `<path d="${d}" fill="${color}"/>` +
           `</marker>`
       );
@@ -192,17 +193,26 @@ function renderGroup(
   const isSelected = Boolean(
     opts.interactive && opts.selectedType === 'group' && opts.selectedId === spec.id
   );
-  const radius = Math.max(8, theme.borderRadius + 3);
+  const radius = Math.max(4, theme.borderRadius + 1);
 
   const strokeDash =
     spec.style === 'dashed'
-      ? 'stroke-dasharray="6,4"'
+      ? 'stroke-dasharray="4.5,3.2"'
       : spec.style === 'subtle'
-        ? 'stroke-dasharray="2,3"'
+        ? 'stroke-dasharray="2,2.8"'
         : '';
-  const strokeWidth = isSelected ? 2.2 : spec.style === 'solid' ? 1.5 : 1.3;
+  const strokeWidth = isSelected ? 2.0 : spec.style === 'solid' ? 1.05 : 0.95;
   const strokeColor = isSelected ? '#2563EB' : pal.groupBorder;
-  const fillOpacity = cardStyle === 'sketch' ? '0.42' : spec.style === 'subtle' ? '0.58' : '0.84';
+  const fillOpacity =
+    cardStyle === 'sketch'
+      ? '0.42'
+      : theme.category === 'paper'
+        ? spec.style === 'subtle'
+          ? '0.35'
+          : '0.52'
+        : spec.style === 'subtle'
+          ? '0.48'
+          : '0.68';
 
   const dataAttrs = opts.cleanForExport
     ? ''
@@ -274,18 +284,27 @@ function renderGroupHeader(
   );
 
   if (spec.badge) {
-    const bw = Math.max(28, spec.badge.length * 6.8 + 14);
-    const bh = 18;
+    const bw = Math.max(26, spec.badge.length * 6.5 + 12);
+    const bh = 16;
     const bx = x + width - bw - 10;
-    const by = y + 9;
-    parts.push(
-      `<rect x="${fmt(bx)}" y="${fmt(by)}" width="${fmt(bw)}" height="${bh}" rx="9" ry="9" fill="${pal.badgeBg}"/>`
-    );
-    parts.push(
-      `<text x="${fmt(bx + bw / 2)}" y="${fmt(baselineFor(by + bh / 2, 10))}" text-anchor="middle" font-family="${escapeXml(
-        theme.monoFontFamily
-      )}" font-size="10" font-weight="600" fill="${pal.badgeText}">${escapeXml(spec.badge)}</text>`
-    );
+    const by = y + 10;
+    if (theme.category === 'paper') {
+      // Quiet academic typographic qualifier (no loud SaaS pill button)
+      parts.push(
+        `<text x="${fmt(x + width - 12)}" y="${fmt(baselineFor(by + bh / 2, 10.5))}" text-anchor="end" font-family="${escapeXml(
+          theme.monoFontFamily
+        )}" font-size="10.5" font-weight="600" fill="${pal.groupLabel}">${escapeXml(spec.badge)}</text>`
+      );
+    } else {
+      parts.push(
+        `<rect x="${fmt(bx)}" y="${fmt(by)}" width="${fmt(bw)}" height="${bh}" rx="4" ry="4" fill="${pal.groupBg}" stroke="${pal.groupBorder}" stroke-width="0.9"/>`
+      );
+      parts.push(
+        `<text x="${fmt(bx + bw / 2)}" y="${fmt(baselineFor(by + bh / 2, 9.8))}" text-anchor="middle" font-family="${escapeXml(
+          theme.monoFontFamily
+        )}" font-size="9.8" font-weight="600" fill="${pal.groupLabel}">${escapeXml(spec.badge)}</text>`
+      );
+    }
   }
 
   parts.push(`</g>`);
@@ -794,14 +813,15 @@ function renderNode(
   let badgeMarkup = '';
   if (spec.badge) {
     const bw = Math.max(24, spec.badge.length * 6.2 + 12);
-    const bh = 16;
+    const bh = 15;
     const bx = x + width - bw + 4;
     const by = frontY - 7;
+    const badgeRx = theme.category === 'paper' ? '3' : '7.5';
     badgeMarkup =
-      `<rect x="${fmt(bx)}" y="${fmt(by)}" width="${fmt(bw)}" height="${bh}" rx="8" ry="8" fill="${pal.badgeBg}" stroke="${theme.background}" stroke-width="1.2"/>` +
-      `<text x="${fmt(bx + bw / 2)}" y="${fmt(baselineFor(by + bh / 2, 9.5))}" text-anchor="middle" font-family="${escapeXml(
+      `<rect x="${fmt(bx)}" y="${fmt(by)}" width="${fmt(bw)}" height="${bh}" rx="${badgeRx}" ry="${badgeRx}" fill="${pal.badgeBg}" stroke="${theme.background}" stroke-width="1.1"/>` +
+      `<text x="${fmt(bx + bw / 2)}" y="${fmt(baselineFor(by + bh / 2, 9.2))}" text-anchor="middle" font-family="${escapeXml(
         theme.monoFontFamily
-      )}" font-size="9.5" font-weight="600" fill="${pal.badgeText}">${escapeXml(spec.badge)}</text>`;
+      )}" font-size="9.2" font-weight="600" fill="${pal.badgeText}">${escapeXml(spec.badge)}</text>`;
   }
 
   const selectionHalo = isSelected
@@ -912,17 +932,20 @@ function renderInlineArrowhead(
   const uy = dy / len;
   const px = -uy;
   const py = ux;
-  // Matches marker viewBox 0..10 (M 1 1.5 L 8.8 5 L 1 8.5 z, markerWidth 6.5 * sw)
-  const scale = 0.65 * Math.max(1.2, sw);
-  const back = 7.8 * scale;
-  const halfW = 3.5 * scale;
+  // Matches TikZ Stealth marker viewBox 0..10 (M 0.6 1.8 L 9.2 5 L 0.6 8.2 L 2.8 5 z)
+  const scale = 0.6 * Math.max(1.15, sw);
+  const back = 8.4 * scale;
+  const notch = 6.2 * scale;
+  const halfW = 3.2 * scale;
   const baseX = tip.x - ux * back;
   const baseY = tip.y - uy * back;
+  const notchX = tip.x - ux * notch;
+  const notchY = tip.y - uy * notch;
   const p1x = baseX + px * halfW;
   const p1y = baseY + py * halfW;
   const p2x = baseX - px * halfW;
   const p2y = baseY - py * halfW;
-  return `<polygon points="${fmt(tip.x)},${fmt(tip.y)} ${fmt(p1x)},${fmt(p1y)} ${fmt(p2x)},${fmt(p2y)}" fill="${color}"/>`;
+  return `<polygon points="${fmt(tip.x)},${fmt(tip.y)} ${fmt(p1x)},${fmt(p1y)} ${fmt(notchX)},${fmt(notchY)} ${fmt(p2x)},${fmt(p2y)}" fill="${color}"/>`;
 }
 
 function renderEdge(
@@ -971,7 +994,7 @@ function renderEdge(
     pathD =
       cardStyle === 'sketch'
         ? buildSketchPolylinePath(points, `e:${edge.id}`)
-        : buildRoundedOrthogonalPath(points, 8);
+        : buildRoundedOrthogonalPath(points, theme.category === 'paper' ? 4 : 6);
   }
 
   const useInlineArrows = Boolean(opts.inlineArrowheads);
@@ -1065,12 +1088,17 @@ function renderEdgeLabel(
       by = mid.y - bh / 2;
     }
 
+    const borderlessLabel = theme.category === 'paper' || theme.cardStyle === 'soft-tint';
     parts.push(
-      `<rect x="${fmt(bx)}" y="${fmt(by)}" width="${fmt(bw)}" height="${fmt(
-        bh
-      )}" rx="5" ry="5" fill="${theme.edgeLabelBg}" stroke="${
-        isSelected ? '#2563EB' : theme.edgeLabelBorder
-      }" stroke-width="1"/>`
+      borderlessLabel && !isSelected
+        ? `<rect x="${fmt(bx + 1)}" y="${fmt(by + 1)}" width="${fmt(Math.max(4, bw - 2))}" height="${fmt(
+            Math.max(4, bh - 2)
+          )}" rx="3" ry="3" fill="${theme.edgeLabelBg}" fill-opacity="0.92" stroke="none"/>`
+        : `<rect x="${fmt(bx)}" y="${fmt(by)}" width="${fmt(bw)}" height="${fmt(
+            bh
+          )}" rx="4" ry="4" fill="${theme.edgeLabelBg}" stroke="${
+            isSelected ? '#2563EB' : theme.edgeLabelBorder
+          }" stroke-width="0.9"/>`
     );
 
     parts.push(

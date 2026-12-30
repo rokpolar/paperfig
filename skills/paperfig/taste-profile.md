@@ -2,15 +2,14 @@
 
 > Curated default style profile shipped with PaperFig. Edit these rules or examples anytime to match your preferred paper or README aesthetic.
 
-## Default Aesthetic Rules
+## Default Aesthetic Rules (Anti-Slop Publication Standard)
 
-- **Academic Paper Default Theme**: Prefer `theme: neurips`.
-- **GitHub README Default Theme**: Prefer `theme: github-light` for previews (and export `--readme-dual` for GitHub Light+Dark `<picture>`).
-- **Flow Orientation**: Prefer `direction: LR` (horizontal left-to-right) unless the layout clearly requires the opposite.
-- **Abstraction Density (Two First-Class Modes)**:
-  - **`minimal` (Default for papers & clean README hero figures)**: 5–9 nodes with concise 2–4 word `label`, optional short `sublabel`, crisp `icon`, and distinct shapes (`pill`, `stack`, `rounded`) — **no `details` bullets or `tags` chips**.
-  - **`detailed` (For deep technical/protocol spec diagrams)**: Include 2–3 concise `details` bullets and 2–3 monospace `tags` chips inside `left-accent` / `header-band` cards when the user asks for implementation-level specs.
-- **Container Grouping (Selective)**: Use 1–2 lightweight `groups` to clarify logical boundaries without deep visual nesting.
+- **Academic Paper Default Theme**: Prefer `theme: neurips` (muted academic pastel washes, hairline `1.05px` strokes, crisp `rx=4` corners, TikZ Stealth arrowheads, borderless edge labels), or `minimal-mono` / `ieee` / `nature`.
+- **GitHub README Default Theme**: Prefer `theme: github-light` / `github-dark` (`soft-tint` flat whitepaper look — never `left-accent` stripes or SaaS `glass` cards unless explicitly requested).
+- **No AI/SaaS Chrome**: Avoid vertical left-accent bars, Lucide UI icons on paper diagrams, pill-tag clouds (`tags:`), bullet walls (`details:`), and oversized marketing subtitles. Let clean geometry, restrained muted color, and LaTeX typography carry the figure.
+- **Flow Orientation**: Prefer `direction: LR` (horizontal left-to-right) with `group.direction: TB` for parallel sub-modules.
+- **Abstraction Density**: Default to **`minimal`** (concise 2–4 word `label` + short `sublabel` or `$LaTeX$` expression). Only add `details:`/`tags:` when the user explicitly requests a detailed spec sheet.
+- **Container Grouping (Quiet Regions)**: Use 1–3 subtle hairline `groups` (`style: solid` or `dashed`, neutral/muted role) with quiet titles — avoid loud colored group pill badges.
 
 ## Summary Profile
 
