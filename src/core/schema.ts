@@ -4,6 +4,7 @@ export const DesignSystemIdSchema = z.enum([
   'ml-block',
   'systems-blueprint',
   'nature-editorial',
+  'clean-flow',
 ]);
 export type DesignSystemId = z.infer<typeof DesignSystemIdSchema>;
 

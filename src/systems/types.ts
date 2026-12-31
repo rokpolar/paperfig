@@ -6,7 +6,7 @@ import type {
   PanelLabelStyle,
 } from '../core/schema';
 
-export type DesignSystemId = 'ml-block' | 'systems-blueprint' | 'nature-editorial';
+export type DesignSystemId = 'ml-block' | 'systems-blueprint' | 'nature-editorial' | 'clean-flow';
 
 export interface StyleAuditReport {
   system: DesignSystemId;

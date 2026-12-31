@@ -16,7 +16,7 @@ A PaperFig YAML document uses **one** of three root modes:
 | `title` | `string` | — | Optional centered figure header (supports inline `$LaTeX$`) |
 | `subtitle` | `string` | — | Optional secondary line below title |
 | `caption` | `string` | — | Shown on plots/composites and embedded in `--latex` `\begin{figure}` snippet |
-| `system` | `DesignSystemId` | — | Isolated academic design system: `ml-block` \| `systems-blueprint` \| `nature-editorial` (each owns its own layout engine, primitives, plot engine, and deterministic slop enforcer) |
+| `system` | `DesignSystemId` | — | Isolated design system: `ml-block` \| `systems-blueprint` \| `nature-editorial` \| `clean-flow` (each owns its own layout engine, primitives, plot engine, and deterministic anti-slop enforcer) |
 | `theme` | `ThemeId` | `neurips` | Legacy / README theme when `system` is omitted: `neurips`, `cvpr-vivid`, `nature`, `ieee`, `minimal-mono`, `handdrawn-paper`, `github-light`, `github-dark`, `stripe-clean`, `vercel-dark`, `blueprint`, `chalkboard` |
 | `wireLegend` | `WireLegendItem[]` | — | (`systems-blueprint`) Top horizontal wire-semantics legend strip: `[{ label, style, color, arrow }]` |
 | `tracks` | `DataTrackSpec[]` | — | (`nature-editorial`) Multi-track parallel colored data highways: `[{ id, label, color, role, glyph }]` |

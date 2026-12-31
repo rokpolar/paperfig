@@ -278,7 +278,7 @@ panels:
     expect(p2Slots.LocalC).not.toBe(p2Slots.SharedB);
   });
 
-  it.each(['ml-block', 'systems-blueprint', 'nature-editorial'] as const)(
+  it.each(['ml-block', 'systems-blueprint', 'nature-editorial', 'clean-flow'] as const)(
     'renders upright better cue cleanly alongside significance brackets and visible zero-value bar stub in %s',
     async (sysId) => {
       const { spec } = parseOk(`

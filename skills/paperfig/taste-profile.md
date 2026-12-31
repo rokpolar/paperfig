@@ -1,6 +1,6 @@
 # PaperFig Design Systems & Starting Examples
 
-> PaperFig ships **3 independent academic design systems** (`ml-block`, `systems-blueprint`, `nature-editorial`). Treat the examples below as **vocabulary references, not rigid templates**—compose single diagrams, standalone plots, or custom multi-panel layouts freely to fit each project.
+> PaperFig ships **4 independent design systems** (`ml-block`, `systems-blueprint`, `nature-editorial`, `clean-flow`). Treat the examples below as **vocabulary references, not rigid templates**—compose single diagrams, standalone plots, or custom multi-panel layouts freely to fit each project.
 
 ## When to Pick Each System
 
@@ -9,6 +9,7 @@
 | `ml-block` | NeurIPS, ICLR, ICML, CVPR, ICCV | Locked-width vertical stacks (`BT`), borderless pastel pills, `#F4F5F8` zones, external `N ×` multiplier, left residual rails, right conditioning bus, **zoom-out callout cones (`zoomFrom`)**, **dual-stream spanning blocks (`spanGroups`)**, **automatic crossing white-halo bridges**, `token-grid`/`op`/`trapezoid`/`tensor-cube`, Seaborn `darkgrid` plots |
 | `systems-blueprint` | OSDI, SOSP, NSDI, FAST, IEEE TC/TPAMI | Sharp `0px` black-ink containment enclosures, zero-gap `strata`, slotted `table`, `cascade`/`...` replicas, **cross-node dash-dot pool slicing frames (`variant: pool` + `spanNodes`)**, **1F1B / Gantt execution `timeline` plots**, strict 90° bus wires, circled `①②③` steps, top `wireLegend`, bottom `(a)/(b)` labels, 45° hatched B&W plots with **zoomed `inset` & secondary right `y2Label` axis** |
 | `nature-editorial` | *Nature*, *Nature Methods*, *Science* | Helvetica exclusively, proportional `weight:` modules, `0.7px` sharp hairlines on `#F8F9FA`, **parallel multi-track overhead data highways** + **bottom slate `recycle:` pill**, inline `drum`/`matrix`/`strip` glyphs, frameless bold `a`/`b`/`c`, gridless plots + capless whiskers + **`points:` beeswarm replicate overlays** + `***` significance brackets + **triangular/diverging `heatmap`** + **`directLabels: true` end-of-curve labels** |
+| `clean-flow` | Portfolios, Engineering Blogs, Notion/PDF Resumes, READMEs | 5-second scannable minimalist architecture (`LR` stages or `TB` tiers), crisp `#FFFFFF` rounded cards on `#F8FAFC` swimlanes with numbered `01`..`04` badges, quiet semantic accents (indigo/sky/emerald/rose), smooth `r=10` connectors with floating pill labels & dark step circles, `drum`/`strata`/`table`, modern spineless rounded-top plots |
 
 ---
 
@@ -241,6 +242,9 @@ panels:
   - Cross-node dash-dot pool slicing: add a group with `variant: pool` and `spanNodes: [dram0, dram1, dram2]` (`Mooncake`).
   - Pipeline/Gantt execution timeline: `plot: { kind: timeline, lanes: [...], blocks: [...], markers: [...], dependencies: [...] }` (`MegaScale` 1F1B / `Sarathi-Serve`).
   - In-plot zoom inset & dual Y-axis: add `inset: { xDomain, yDomain, position, label }` and `y2Label` / `y2Domain` + `yAxis: right` on line/scatter series.
+- **`clean-flow` (`examples/system-clean-flow.yaml`)**:
+  - Numbered stage swimlanes (`LR` columns or `TB` tiers): set `badge: "01"` on top-level `groups`.
+  - Use `role: attention` (indigo hero), `memory` (sky), `output` (emerald), `loss` (rose guardrail), `dimmed: true` (future/disabled), plus `drum`, `strata`, `table`, and `recycle: true` feedback arcs.
 - **`nature-editorial` (`examples/system-nature-editorial-advanced.yaml`)**:
   - Full parallel overhead highways: declare 2+ `tracks:` and tag edges with `track: <id>`; add `recycle: true` for the bottom slate return pill (`AlphaFold 3`).
   - Bar + beeswarm replicate overlay: add `points: [72.1, 74.8, ...]` to `bars` (or `points: [[...], ...]` to `grouped-bar` series).

@@ -38,7 +38,7 @@ Build Options:
   --out, -o <path>       Output file (.svg or .pdf) or directory (for --readme-dual)
   --pdf                  Export true vector PDF (auto-enabled when --out ends with .pdf)
   --width, -w <preset>   PDF column preset: auto | single-col | nature-single | neurips-text | double-col | nature-double
-  --system <id>          Use an isolated design system (ml-block | systems-blueprint | nature-editorial)
+  --system <id>          Use an isolated design system (ml-block | systems-blueprint | nature-editorial | clean-flow)
   --theme, -t <id>       Override theme (12 themes — run "paperfig themes" to list)
   --style, -s <style>    Override card chrome (soft-tint | header-band | left-accent | editorial | sketch | glass)
   --readme-dual          Export both light & dark GitHub README SVGs and print <picture> Markdown

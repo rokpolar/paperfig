@@ -1,6 +1,6 @@
 ---
 name: paperfig
-description: Generate publication-grade academic paper figures across 3 independent design systems (ml-block, systems-blueprint, nature-editorial) plus GitHub README visuals as 100% pure native SVG and true vector PDF with deterministic collision verification. Use when creating architecture diagrams, scientific plots, multi-panel paper figures, or GitHub README diagrams.
+description: Generate publication-grade academic paper figures and clean portfolio/engineering-blog architecture diagrams across 4 independent design systems (ml-block, systems-blueprint, nature-editorial, clean-flow) plus GitHub README visuals as 100% pure native SVG and true vector PDF with deterministic collision verification. Use when creating architecture diagrams, portfolio pipelines, scientific plots, multi-panel paper figures, or GitHub README diagrams.
 ---
 
 # PaperFig — Publication & README Figure Skill
@@ -17,6 +17,7 @@ Each system has its own layout engine, primitives, and anti-slop compiler (or om
 - **`ml-block`** *(NeurIPS / ICLR / CVPR)* — pastel pills, vertical stacks, residual/conditioning rails, optional `zoomFrom` callout cones, `spanGroups` dual-stream blocks, `token-grid`, `tensor-cube`, Seaborn plots.
 - **`systems-blueprint`** *(OSDI / SOSP / NSDI / IEEE)* — sharp `0px` enclosures, `strata`, slotted `table`, `cascade`, orthogonal buses, `wireLegend`, optional cross-node `pool` frames, `timeline` schedules, hatched B&W-safe plots (`inset`, `y2Label`).
 - **`nature-editorial`** *(Nature / Science)* — Helvetica hairlines, proportional `weight:` modules, optional multi-track `tracks:` highways, `recycle:` loops, inline `drum`/`matrix`/`strip` glyphs, gridless plots (`points:` replicates, `heatmap`, `directLabels`, `significance`).
+- **`clean-flow`** *(Portfolios / Engineering Blogs / Notion / READMEs)* — 5-second scannable minimalist architecture & pipelines (Anthropic/Linear/Vercel aesthetic, zero AI slop): clean numbered stage swimlanes (`01`..`04`, `LR` or `TB`), crisp rounded cards with quiet semantic accents, smooth `r=10` connectors with pill labels & dark step badges, `drum`/`strata`/`table`, modern rounded-bar & line plots.
 
 ## 2. Compose Freely for the Project
 Shape the figure to fit the project's actual story—**there is no fixed template**:

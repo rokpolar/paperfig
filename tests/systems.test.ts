@@ -42,11 +42,12 @@ edges:
 `;
 
 describe('3 completely isolated academic design systems', () => {
-  it('registers ml-block, systems-blueprint, and nature-editorial independently', () => {
+  it('registers ml-block, systems-blueprint, nature-editorial, and clean-flow independently', () => {
     expect(DESIGN_SYSTEM_LIST.map((s) => s.id)).toEqual([
       'ml-block',
       'systems-blueprint',
       'nature-editorial',
+      'clean-flow',
     ]);
     for (const s of DESIGN_SYSTEM_LIST) {
       expect(s.references.length).toBeGreaterThanOrEqual(3);
@@ -58,6 +59,7 @@ describe('3 completely isolated academic design systems', () => {
     ['examples/system-ml-block.yaml', 'ml-block', 'neurips-text'],
     ['examples/system-systems-blueprint.yaml', 'systems-blueprint', 'double-col'],
     ['examples/system-nature-editorial.yaml', 'nature-editorial', 'nature-double'],
+    ['examples/system-clean-flow.yaml', 'clean-flow', 'auto'],
   ] as const)('flagship %s passes zero-collision, pure-SVG, determinism, and PDF export', async (file, expectedSys, expectedWidthMode) => {
     const yaml = fs.readFileSync(path.resolve(file), 'utf-8');
     const { spec, warnings } = parseOk(yaml);
@@ -118,7 +120,7 @@ describe('3 completely isolated academic design systems', () => {
     expect(natLayout.panels!.frame).toBe('none');
   });
 
-  it.each(['ml-block', 'systems-blueprint', 'nature-editorial'] as const)(
+  it.each(['ml-block', 'systems-blueprint', 'nature-editorial', 'clean-flow'] as const)(
     'deterministically strips AI/SaaS slop in %s regardless of input YAML quality',
     async (sysId) => {
       const { spec } = parseOk(SLOP_POLLUTED_YAML);
@@ -203,8 +205,8 @@ describe('3 completely isolated academic design systems', () => {
     }
   );
 
-  it('enforces zero cross-imports between the 3 isolated design systems', () => {
-    const dirs = ['ml-block', 'systems-blueprint', 'nature-editorial'] as const;
+  it('enforces zero cross-imports between the 4 isolated design systems', () => {
+    const dirs = ['ml-block', 'systems-blueprint', 'nature-editorial', 'clean-flow'] as const;
     for (const dir of dirs) {
       const fullDir = path.resolve('src/systems', dir);
       for (const file of fs.readdirSync(fullDir).filter((f) => f.endsWith('.ts'))) {
@@ -220,5 +222,40 @@ describe('3 completely isolated academic design systems', () => {
         expect(src, `${dir}/${file} must not import legacy plot`).not.toContain('../../core/plot');
       }
     }
+  });
+
+  it('handles clean-flow edge cases cleanly (empty group edges, invalid color names, signed bars + brackets)', async () => {
+    const { spec: emptyGroupSpec } = parseOk(`
+system: clean-flow
+groups:
+  - { id: empty_stage, label: Empty Stage, badge: "01" }
+  - { id: main_stage, label: Main Stage, badge: "02" }
+nodes:
+  - { id: a, label: API, color: "NaN", group: main_stage }
+  - { id: b, label: DB, color: "undefined", kind: drum, group: main_stage }
+edges:
+  - { from: empty_stage, to: a }
+  - { from: a, to: b }
+`);
+    const gLayout = await layoutDiagram(emptyGroupSpec);
+    expect(auditLayoutCollisions(gLayout)).toMatchObject({ totalIssues: 0 });
+    const gSvg = exportStandaloneSvg(gLayout);
+    assertPureSvg(gSvg, gLayout.width, gLayout.height);
+
+    const { spec: negPlotSpec } = parseOk(`
+system: clean-flow
+plot:
+  kind: bar
+  height: 110
+  bars:
+    - { label: A, value: -12 }
+    - { label: B, value: 0 }
+    - { label: C, value: 24, highlight: true }
+  significance:
+    - { from: A, to: C, label: "***" }
+`);
+    const pLayout = await layoutDiagram(negPlotSpec);
+    expect(auditLayoutCollisions(pLayout)).toMatchObject({ totalIssues: 0 });
+    assertPureSvg(exportStandaloneSvg(pLayout), pLayout.width, pLayout.height);
   });
 });

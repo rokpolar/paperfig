@@ -1,0 +1,71 @@
+system: clean-flow
+title: Real-Time RAG & Inference Architecture
+subtitle: Four-stage request path from document ingest to grounded streaming answers
+direction: LR
+groups:
+  - id: ingest
+    label: Ingest
+    badge: "01"
+  - id: index
+    label: Index
+    badge: "02"
+  - id: reason
+    label: Reason
+    badge: "03"
+  - id: serve
+    label: Serve
+    badge: "04"
+nodes:
+  - id: api
+    label: Upload API
+    sublabel: REST + webhooks
+    group: ingest
+  - id: queue
+    label: Job Queue
+    sublabel: Async workers
+    group: ingest
+  - id: store
+    label: Vector Store
+    sublabel: pgvector + BM25
+    kind: drum
+    role: memory
+    group: index
+  - id: tiers
+    label: Storage Tiers
+    kind: strata
+    strata:
+      - { label: Hot cache, sublabel: Redis }
+      - { label: Object store, sublabel: S3 }
+    group: index
+  - id: engine
+    label: Answer Engine
+    sublabel: Plan · retrieve · cite
+    role: attention
+    group: reason
+  - id: guard
+    label: Policy Guardrail
+    sublabel: Schema + PII check
+    role: loss
+    group: reason
+  - id: stream
+    label: Answer Stream
+    sublabel: SSE + citations
+    role: output
+    group: serve
+  - id: slo
+    label: Service Targets
+    kind: table
+    table:
+      headers: ["Metric", "Target"]
+      rows:
+        - ["p95 latency", "1.2 s"]
+        - ["Recall@8", "0.94"]
+    group: serve
+edges:
+  - { from: api, to: queue }
+  - { from: queue, to: tiers, step: 1, label: chunks }
+  - { from: tiers, to: store, label: embed }
+  - { from: store, to: engine, step: 2, label: top-k }
+  - { from: engine, to: guard, role: loss }
+  - { from: engine, to: stream, step: 3, role: attention, label: answer }
+  - { from: stream, to: store, step: 4, recycle: true, label: feedback }
