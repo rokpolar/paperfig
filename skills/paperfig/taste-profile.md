@@ -1,6 +1,6 @@
-# PaperFig Design Systems & Golden Examples
+# PaperFig Design Systems & Starting Examples
 
-> PaperFig ships **3 completely independent academic design systems** (`ml-block`, `systems-blueprint`, `nature-editorial`) grounded in 141 real published figures from NeurIPS, ICLR, CVPR, OSDI, SOSP, NSDI, IEEE, *Nature*, and *Science*. Each system owns its own layout engine, primitive renderer, plot engine, and deterministic style enforcer so outputs stay stylistically locked regardless of which AI model authors the YAML.
+> PaperFig ships **3 independent academic design systems** (`ml-block`, `systems-blueprint`, `nature-editorial`). Treat the examples below as **vocabulary references, not rigid templates**—compose single diagrams, standalone plots, or custom multi-panel layouts freely to fit each project.
 
 ## When to Pick Each System
 
@@ -231,7 +231,7 @@ panels:
 
 ---
 
-## Advanced Venue Idioms Quick Reference
+## Optional Primitives (Use Only When Helpful)
 
 - **`ml-block` (`examples/system-ml-block-advanced.yaml`)**:
   - Zoom-out callout cone: set `zoomFrom: <nodeId>` on a detail group (`DeepSeek-V3` / `Grounding DINO`).
